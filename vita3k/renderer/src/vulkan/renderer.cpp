@@ -864,6 +864,10 @@ void VKState::late_init(const Config &cfg, const std::string_view game_id, MemSt
 }
 
 void VKState::cleanup() {
+    if (cleaned_up)
+        return;
+    cleaned_up = true;
+
     stop_wait_thread();
 
     device.waitIdle();

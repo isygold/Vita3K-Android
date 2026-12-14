@@ -658,6 +658,10 @@ bool handle_events(EmuEnvState &emuenv, GuiState &gui) {
             emuenv.kernel.exit_delete_all_threads();
             emuenv.gxm.display_queue.abort();
             emuenv.display.abort = true;
+            // Wake guest threads blocked in sceGxmNotificationWait so they can
+            // observe the abort instead of keeping the SDL thread alive.
+            if (emuenv.renderer)
+                emuenv.renderer->notification_ready.notify_all();
             if (emuenv.display.vblank_thread) {
                 emuenv.display.vblank_thread->join();
             }

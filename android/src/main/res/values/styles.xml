@@ -7,7 +7,8 @@
     <style name="Theme.Vita3K.Fullscreen" parent="Theme.Design.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:colorBackground">@android:color/black</item>
-        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+        <!-- pre-API 31: suppress the preview window entirely -->
+        <item name="android:windowDisablePreview">true</item>
     </style>
 
 </resources>

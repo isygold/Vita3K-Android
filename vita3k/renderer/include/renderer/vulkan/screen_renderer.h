@@ -75,6 +75,8 @@ public:
     int current_frame = 0;
     // set to true after a window resize, in this case the pipeline needs to be rebuilt
     bool need_rebuild = false;
+    // swapchain and surface resources are destroyed exactly once
+    bool cleaned_up = false;
 
     ScreenRenderer(VKState &state);
 

@@ -241,12 +241,20 @@ void ScreenRenderer::destroy_swapchain() {
 }
 
 void ScreenRenderer::cleanup() {
+    if (cleaned_up)
+        return;
+    cleaned_up = true;
+
     state.device.waitIdle();
     for (vk::Framebuffer fb : swapchain_framebuffers)
         state.device.destroy(fb);
+    swapchain_framebuffers.clear();
 
     state.device.destroy(default_render_pass);
     state.device.destroy(post_filter_render_pass);
+#ifdef ANDROID
+    state.device.destroy(stock_adreno_pass);
+#endif
 
     for (vk::ImageView view : swapchain_views)
         state.device.destroy(view);
@@ -301,7 +309,12 @@ bool ScreenRenderer::acquire_swapchain_image(bool start_render_pass) {
         acquire_result = state.device.acquireNextImageKHR(swapchain,
             next_image_timeout, image_acquired_semaphores[current_frame], vk::Fence(), &swapchain_image_idx);
 
-    if (acquire_result != vk::Result::eSuccess) {
+    // eSuboptimalKHR still means an image was acquired. Presenting it and
+    // rebuilding later avoids abandoning images until the swapchain is empty.
+    const bool has_acquired_image = acquire_result == vk::Result::eSuccess
+        || acquire_result == vk::Result::eSuboptimalKHR;
+
+    if (!has_acquired_image) {
         if (acquire_result == vk::Result::eTimeout || acquire_result == vk::Result::eNotReady) {
             // Surface is being torn down or the compositor is not ready.
             // Don't destroy the swapchain; just try again next frame.
@@ -311,7 +324,6 @@ bool ScreenRenderer::acquire_swapchain_image(bool start_render_pass) {
         }
 
         if (acquire_result == vk::Result::eErrorOutOfDateKHR
-            || acquire_result == vk::Result::eSuboptimalKHR
             || acquire_result == vk::Result::eErrorSurfaceLostKHR) {
             if (acquire_result == vk::Result::eErrorSurfaceLostKHR) {
                 {
@@ -336,11 +348,27 @@ bool ScreenRenderer::acquire_swapchain_image(bool start_render_pass) {
     // wait for the previous frame using this image to finish
     auto result = state.device.waitForFences(fences[swapchain_image_idx], VK_TRUE, next_image_timeout);
     if (result == vk::Result::eTimeout) {
-        // The image has already been acquired, so bailing out here would leak
-        // it and leave its semaphore signaled. Wait for the GPU instead; the
-        // timeout only exists to detect a stalled driver.
+        // The image has already been acquired, so bailing out would leak it and
+        // leave its semaphore signaled. Keep the wait finite so teardown can
+        // still abort, and retry until the GPU finishes or the surface goes away.
         LOG_WARN("Swapchain fence timed out, waiting for GPU to finish.");
-        result = state.device.waitForFences(fences[swapchain_image_idx], VK_TRUE, std::numeric_limits<uint64_t>::max());
+        while (result == vk::Result::eTimeout) {
+#ifdef __ANDROID__
+            if (!has_surface.load()) {
+                // The acquired image can no longer be presented; the swapchain
+                // is being destroyed with the surface.
+                swapchain_image_idx = 0xDEADBEAF;
+                current_cmd_buffer = nullptr;
+                return false;
+            }
+#endif
+            if (state.request_queue.is_aborted()) {
+                swapchain_image_idx = 0xDEADBEAF;
+                current_cmd_buffer = nullptr;
+                return false;
+            }
+            result = state.device.waitForFences(fences[swapchain_image_idx], VK_TRUE, next_image_timeout);
+        }
     }
     if (result != vk::Result::eSuccess) {
         LOG_ERROR("Could not wait for fences: {}", vk::to_string(result));

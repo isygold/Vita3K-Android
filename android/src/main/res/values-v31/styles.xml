@@ -1,0 +1,10 @@
+<resources>
+
+    <!-- API 31+: the system splash screen replaces the preview window. -->
+    <style name="Theme.Vita3K.Fullscreen" parent="Theme.Design.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+    </style>
+
+</resources>

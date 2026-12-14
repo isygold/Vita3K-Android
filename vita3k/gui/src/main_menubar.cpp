@@ -19,6 +19,8 @@
 #include <gui/functions.h>
 #include <io/state.h>
 
+#include <SDL.h>
+
 #include "private.h"
 
 namespace gui {
@@ -47,8 +49,12 @@ static void draw_file_menu(GuiState &gui, EmuEnvState &emuenv) {
         ImGui::MenuItem(lang["install_zip"].c_str(), nullptr, &gui.file_menu.archive_install_dialog);
         ImGui::MenuItem(lang["install_license"].c_str(), nullptr, &gui.file_menu.license_install_dialog);
         ImGui::Separator();
-        if (ImGui::MenuItem(lang["exit"].c_str()))
-            exit(0);
+        if (ImGui::MenuItem(lang["exit"].c_str())) {
+            // Quit through the normal event loop so renderer teardown runs.
+            SDL_Event quit_event{};
+            quit_event.type = SDL_QUIT;
+            SDL_PushEvent(&quit_event);
+        }
         ImGui::EndMenu();
     }
 }
