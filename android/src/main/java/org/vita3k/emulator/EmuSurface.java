@@ -24,8 +24,10 @@ public class EmuSurface extends SDLSurface {
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         LifecycleLog.log(getContext(), "EmuSurface.surfaceCreated");
-        setSurfaceStatus(true);
         super.surfaceCreated(holder);
+        // Only let the renderer acquire images after SDL has attached the new
+        // native window to this surface.
+        setSurfaceStatus(true);
     }
 
     @Override

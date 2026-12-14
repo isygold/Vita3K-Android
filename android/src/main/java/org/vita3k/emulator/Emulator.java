@@ -132,7 +132,13 @@ public class Emulator extends SDLActivity
     @Override
     protected void setupLayout(ViewGroup layout){
         super.setupLayout(layout);
-        layout.addView(getmOverlay());
+
+        InputOverlay overlay = getmOverlay();
+        if (overlay != null) {
+            layout.addView(overlay, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+        }
     }
 
     static private final String APP_RESTART_PARAMETERS = "AppStartParameters";

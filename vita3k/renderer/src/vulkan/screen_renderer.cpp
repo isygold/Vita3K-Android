@@ -27,11 +27,14 @@
 #include <SDL.h>
 #include <jni.h>
 
-static bool has_surface = false;
+#include <atomic>
+
+// Written from the Android UI thread by EmuSurface and read from the SDL/render thread.
+static std::atomic_bool has_surface{ false };
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_vita3k_emulator_EmuSurface_setSurfaceStatus(JNIEnv *env, jobject thiz, bool surface_present) {
-    has_surface = surface_present;
+Java_org_vita3k_emulator_EmuSurface_setSurfaceStatus(JNIEnv *env, jobject thiz, jboolean surface_present) {
+    has_surface.store(surface_present == JNI_TRUE);
 }
 #else
 static constexpr bool has_surface = true;
@@ -253,11 +256,20 @@ void ScreenRenderer::cleanup() {
     state.instance.destroy(surface);
 }
 
-static constexpr uint64_t next_image_timeout = std::numeric_limits<uint64_t>::max();
+// Do not wait forever for the compositor. If the Android surface is being
+// destroyed, or the driver/compositor is wedged, an infinite wait on the SDL
+// thread prevents the app from ever finishing and makes the UI thread join
+// stall (and eventually ANR).
+static constexpr uint64_t next_image_timeout = 100'000'000; // 100 ms
 
 bool ScreenRenderer::acquire_swapchain_image(bool start_render_pass) {
+#ifdef __ANDROID__
+    if (!has_surface.load()) {
+#else
     if (!has_surface) {
+#endif
         swapchain_image_idx = 0xDEADBEAF;
+        current_cmd_buffer = nullptr;
         return false;
     }
 
@@ -272,6 +284,14 @@ bool ScreenRenderer::acquire_swapchain_image(bool start_render_pass) {
             next_image_timeout, image_acquired_semaphores[current_frame], vk::Fence(), &swapchain_image_idx);
 
     if (acquire_result != vk::Result::eSuccess) {
+        if (acquire_result == vk::Result::eTimeout || acquire_result == vk::Result::eNotReady) {
+            // Surface is being torn down or the compositor is not ready.
+            // Don't destroy the swapchain; just try again next frame.
+            swapchain_image_idx = 0xDEADBEAF;
+            current_cmd_buffer = nullptr;
+            return false;
+        }
+
         if (acquire_result == vk::Result::eErrorOutOfDateKHR
             || acquire_result == vk::Result::eSuboptimalKHR
             || acquire_result == vk::Result::eErrorSurfaceLostKHR) {

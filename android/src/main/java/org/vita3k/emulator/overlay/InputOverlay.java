@@ -5,9 +5,6 @@
 
 package org.vita3k.emulator.overlay;
 
-import org.libsdl.app.SDL;
-import org.libsdl.app.SDLActivity;
-import org.vita3k.emulator.Emulator;
 import org.vita3k.emulator.R;
 
 import android.app.Activity;
@@ -24,20 +21,22 @@ import android.util.AttributeSet;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.MotionEvent;
-import android.view.SurfaceView;
 import android.view.View;
 import android.view.View.OnTouchListener;
 
 import java.util.HashSet;
 import java.util.Set;
-import java.util.Timer;
-import java.util.TimerTask;
 
 /**
  * Draws the interactive input overlay on top of the
- * {@link SurfaceView} that is rendering emulation.
+ * {@link android.view.SurfaceView} that is rendering emulation.
+ *
+ * This is a normal View, not a SurfaceView. The overlay only draws with a
+ * Canvas on top of the emulator surface; giving it its own SurfaceView added
+ * an extra full-screen compositor layer that could flash white and disturb
+ * SystemUI on some Adreno/MIUI devices.
  */
-public final class InputOverlay extends SurfaceView implements OnTouchListener
+public final class InputOverlay extends View implements OnTouchListener
 {
   // mirror what is in controller_dialog.cpp
   public final static int OVERLAY_MASK_BASIC = 1;
@@ -61,14 +60,25 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
   private static float mGlobalScale = 1.0f;
   private static int mGlobalOpacity = 100;
 
-  private Timer mTimer;
-
   // last Time the screen was touched
   private long mlastTouchTime;
   // is the overlay hidden because we didn't used it for long enough ?
   private boolean mShowingOverlay = true;
+  private boolean mDestroyed = false;
 
   private final SharedPreferences mPreferences;
+  private final Runnable mHideOverlayTicker = new Runnable() {
+    @Override
+    public void run() {
+      if (mDestroyed)
+        return;
+
+      tick();
+
+      if (!mDestroyed)
+        postDelayed(this, 1000);
+    }
+  };
 
   /**
    * Resizes a {@link Bitmap} by a given scale factor
@@ -121,22 +131,23 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
     sPrefsEditor.apply();*/
     refreshControls();
 
-    mTimer = new Timer();
-
-    // call tick every second to check if we should stop displaying the overlay
-    mTimer.scheduleAtFixedRate(new TimerTask() {
-      @Override
-      public void run() {
-        Emulator emu = (Emulator) SDL.getContext();
-        if (emu != null) {
-          InputOverlay overlay = emu.getmOverlay();
-          if (overlay != null)
-            overlay.tick();
-        }
-      }
-    }, 1000, 1000);
-
     resetHideTimer();
+  }
+
+  @Override
+  protected void onAttachedToWindow() {
+    super.onAttachedToWindow();
+    startHideTimer();
+  }
+
+  private void startHideTimer() {
+    removeCallbacks(mHideOverlayTicker);
+    if (!mDestroyed)
+      postDelayed(mHideOverlayTicker, 1000);
+  }
+
+  private void stopHideTimer() {
+    removeCallbacks(mHideOverlayTicker);
   }
 
   private void resetHideTimer(){
@@ -491,17 +502,15 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
   public void onDestroy()
   {
-    if (mTimer != null) {
-      mTimer.cancel();
-      mTimer = null;
-    }
+    mDestroyed = true;
+    stopHideTimer();
   }
 
   @Override
   protected void onDetachedFromWindow()
   {
+    stopHideTimer();
     super.onDetachedFromWindow();
-    onDestroy();
   }
 
   private void setDpadState(InputOverlayDrawableDpad dpad, boolean up, boolean down, boolean left,
