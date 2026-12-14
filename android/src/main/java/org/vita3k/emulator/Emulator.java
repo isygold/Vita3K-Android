@@ -6,8 +6,10 @@ import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
@@ -41,7 +43,56 @@ public class Emulator extends SDLActivity
     private EmuSurface mSurface;
 
     public InputOverlay getmOverlay() {
-        return mSurface.getmOverlay();
+        return mSurface != null ? mSurface.getmOverlay() : null;
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        LifecycleLog.init(this);
+        LifecycleLog.log(this, "Emulator.onCreate begin");
+        // Keep the window black while the SDL surface is being created or torn down.
+        getWindow().getDecorView().setBackgroundColor(Color.BLACK);
+        super.onCreate(savedInstanceState);
+        LifecycleLog.log(this, "Emulator.onCreate end");
+    }
+
+    @Override
+    protected void onStart() {
+        LifecycleLog.log(this, "Emulator.onStart");
+        super.onStart();
+    }
+
+    @Override
+    protected void onResume() {
+        LifecycleLog.log(this, "Emulator.onResume");
+        super.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        LifecycleLog.log(this, "Emulator.onPause begin");
+        super.onPause();
+        LifecycleLog.log(this, "Emulator.onPause end");
+    }
+
+    @Override
+    protected void onStop() {
+        LifecycleLog.log(this, "Emulator.onStop begin");
+        super.onStop();
+        LifecycleLog.log(this, "Emulator.onStop end");
+    }
+
+    @Override
+    protected void onDestroy() {
+        LifecycleLog.log(this, "Emulator.onDestroy begin");
+        if (mSurface != null) {
+            InputOverlay overlay = mSurface.getmOverlay();
+            if (overlay != null) {
+                overlay.onDestroy();
+            }
+        }
+        super.onDestroy();
+        LifecycleLog.log(this, "Emulator.onDestroy end");
     }
 
     @Keep

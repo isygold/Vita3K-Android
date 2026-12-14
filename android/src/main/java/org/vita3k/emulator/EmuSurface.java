@@ -23,12 +23,14 @@ public class EmuSurface extends SDLSurface {
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        LifecycleLog.log(getContext(), "EmuSurface.surfaceCreated");
         setSurfaceStatus(true);
         super.surfaceCreated(holder);
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        LifecycleLog.log(getContext(), "EmuSurface.surfaceDestroyed");
         setSurfaceStatus(false);
         super.surfaceDestroyed(holder);
     }

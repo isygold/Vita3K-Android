@@ -23,6 +23,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Message;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
@@ -52,6 +53,8 @@ import android.widget.Toast;
 
 import java.util.Hashtable;
 import java.util.Locale;
+
+import org.vita3k.emulator.LifecycleLog;
 
 
 /**
@@ -327,6 +330,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         Log.v(TAG, "Model: " + Build.MODEL);
         Log.v(TAG, "onCreate()");
         super.onCreate(savedInstanceState);
+        getWindow().getDecorView().setBackgroundColor(Color.BLACK);
 
         try {
             Thread.currentThread().setName("SDLActivity");
@@ -402,6 +406,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         mSurface = createSDLSurface(this);
 
         mLayout = new RelativeLayout(this);
+        mLayout.setBackgroundColor(Color.BLACK);
         setupLayout(mLayout);
 
         // Get our current screen orientation and pass it down.
@@ -588,6 +593,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     @Override
     protected void onDestroy() {
         Log.v(TAG, "onDestroy()");
+        LifecycleLog.log(this, "SDLActivity.onDestroy begin");
 
         if (mHIDDeviceManager != null) {
             HIDDeviceManager.release(mHIDDeviceManager);
@@ -598,25 +604,62 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         if (SDLActivity.mBrokenLibraries) {
            super.onDestroy();
+           LifecycleLog.log(this, "SDLActivity.onDestroy end (broken libraries)");
            return;
         }
 
+        boolean nativeQuitDeferred = false;
         if (SDLActivity.mSDLThread != null) {
+            final Thread sdlThread = SDLActivity.mSDLThread;
 
             // Send Quit event to "SDLThread" thread
+            LifecycleLog.log(this, "SDLActivity.nativeSendQuit begin");
             SDLActivity.nativeSendQuit();
+            LifecycleLog.log(this, "SDLActivity.nativeSendQuit end");
 
-            // Wait for "SDLThread" thread to end
+            // Wait for "SDLThread" thread to end, but never block the UI thread indefinitely.
+            final long joinStart = SystemClock.elapsedRealtime();
             try {
-                SDLActivity.mSDLThread.join();
-            } catch(Exception e) {
+                sdlThread.join(500);
+            } catch (Exception e) {
                 Log.v(TAG, "Problem stopping SDLThread: " + e);
+            }
+            final long joinElapsed = SystemClock.elapsedRealtime() - joinStart;
+
+            if (sdlThread.isAlive()) {
+                nativeQuitDeferred = true;
+                LifecycleLog.log(this, "SDLThread still alive after join(" + joinElapsed + "ms), deferring nativeQuit");
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final long bgStart = SystemClock.elapsedRealtime();
+                        boolean finished = false;
+                        try {
+                            sdlThread.join(10000);
+                            finished = !sdlThread.isAlive();
+                        } catch (InterruptedException ignored) {
+                        }
+                        LifecycleLog.log("SDLThread background join finished=" + finished
+                                + " after " + (SystemClock.elapsedRealtime() - bgStart) + "ms");
+                        if (finished) {
+                            SDLActivity.nativeQuit();
+                            LifecycleLog.log("SDLActivity.nativeQuit end (background)");
+                        }
+                    }
+                }, "SDLThreadQuit").start();
+            } else {
+                LifecycleLog.log(this, "SDLThread joined in " + joinElapsed + "ms");
             }
         }
 
-        SDLActivity.nativeQuit();
+        if (!nativeQuitDeferred) {
+            LifecycleLog.log(this, "SDLActivity.nativeQuit begin");
+            SDLActivity.nativeQuit();
+            LifecycleLog.log(this, "SDLActivity.nativeQuit end");
+        }
 
         super.onDestroy();
+        LifecycleLog.log(this, "SDLActivity.onDestroy end");
     }
 
     @Override

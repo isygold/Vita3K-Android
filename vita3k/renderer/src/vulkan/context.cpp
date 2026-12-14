@@ -29,32 +29,43 @@
 
 namespace renderer::vulkan {
 
-VKContext::~VKContext() {
-    // Wake the request queue so a thread blocked in pop() can exit.
-    shutdown_requested = true;
-    state.request_queue.abort();
+VKState::~VKState() {
+    stop_wait_thread();
+}
 
-    // Wait for the thread before destroying the mutexes and condition variables it uses.
+void VKState::stop_wait_thread() {
+    // Wake the request queue so a thread blocked in pop() can exit. Abort while holding
+    // the queue mutex so a thread that is about to wait cannot miss the notification.
+    LOG_INFO("Stopping GPU wait thread");
+    request_queue.abort();
+
+    // Wake any thread waiting for a frame fence as well.
+    {
+        std::lock_guard<std::mutex> lock(new_frame_mutex);
+    }
+    new_frame_condv.notify_all();
+
     if (gpu_request_wait_thread.joinable()) {
         gpu_request_wait_thread.join();
+        LOG_INFO("GPU wait thread stopped");
     }
 }
 
-void VKContext::wait_thread_function(const MemState &mem) {
+void VKState::wait_thread_function(const MemState &mem) {
     // try to wait for multiple fences at the same time if possible
     std::vector<vk::Fence> fences;
 
     auto wait_for_fences = [&]() {
         while (!fences.empty()) {
             // Use a finite timeout so shutdown can be detected even if a fence never becomes ready.
-            auto result = state.device.waitForFences(fences, VK_TRUE, 100'000'000ULL);
+            auto result = device.waitForFences(fences, VK_TRUE, 100'000'000ULL);
             if (result == vk::Result::eSuccess) {
                 // don't reset them
                 fences.clear();
                 return;
             }
             if (result == vk::Result::eTimeout) {
-                if (shutdown_requested.load()) {
+                if (request_queue.is_aborted()) {
                     fences.clear();
                     return;
                 }
@@ -68,13 +79,7 @@ void VKContext::wait_thread_function(const MemState &mem) {
     };
 
     while (true) {
-        // Check if shutdown was requested (e.g., emulator closing or config change)
-        if (shutdown_requested.load()) {
-            LOG_INFO("GPU wait thread shutting down");
-            break;
-        }
-
-        auto wait_request = state.request_queue.pop();
+        auto wait_request = request_queue.pop();
 
         if (!wait_request)
             break;
@@ -88,7 +93,7 @@ void VKContext::wait_thread_function(const MemState &mem) {
                                wait_for_fences();
 
                                // same as in handle_sync_surface_data
-                               std::unique_lock<std::mutex> lock(state.notification_mutex);
+                               std::unique_lock<std::mutex> lock(notification_mutex);
                                if (request.notifications[0].address)
                                    *request.notifications[0].address.get(
                                            mem) = request.notifications[0].value;
@@ -98,7 +103,7 @@ void VKContext::wait_thread_function(const MemState &mem) {
 
                                // unlocking before a notify should be faster
                                lock.unlock();
-                               state.notification_ready.notify_all();
+                               notification_ready.notify_all();
                            }
                        },
                        [&](FrameDoneRequest &request) {
@@ -113,8 +118,8 @@ void VKContext::wait_thread_function(const MemState &mem) {
                        },
                        [&](BufferSyncRequest& request) {
                            wait_for_fences();
-                           auto mem_it = state.mapped_memories.lower_bound(request.location);
-                           if(mem_it == state.mapped_memories.end() || mem_it->first + mem_it->second.size < request.location + request.size){
+                           auto mem_it = mapped_memories.lower_bound(request.location);
+                           if(mem_it == mapped_memories.end() || mem_it->first + mem_it->second.size < request.location + request.size){
                                 LOG_ERROR("Buffer Sync request for {}-{} is not fully mapped", log_hex(request.location), log_hex(request.location + request.size));
                                 return;
                            }
@@ -125,7 +130,7 @@ void VKContext::wait_thread_function(const MemState &mem) {
                        [&](PostSurfaceSyncRequest &request) {
                            wait_for_fences();
 
-                           state.surface_cache.perform_post_surface_sync(mem, request.cache_info);
+                           surface_cache.perform_post_surface_sync(mem, request.cache_info);
                        },
                        [&](SyncSignalRequest &request) {
                            wait_for_fences();
@@ -140,6 +145,8 @@ void VKContext::wait_thread_function(const MemState &mem) {
                        } },
             *wait_request);
     }
+
+    LOG_INFO("GPU wait thread shutting down");
 }
 
 void set_context(VKContext &context, MemState &mem, VKRenderTarget *rt, const FeatureState &features) {
@@ -233,10 +240,10 @@ void VKContext::start_recording(bool first_in_scene) {
         return;
     }
 
-    if (render_target->last_used_frame != frame_timestamp) {
+    if (render_target->last_used_frame != state.frame_timestamp) {
         // reset idx if we are in a new frame
         render_target->cmd_buffer_idx = 0;
-        render_target->last_used_frame = frame_timestamp;
+        render_target->last_used_frame = state.frame_timestamp;
     }
 
     // safety check
@@ -567,33 +574,36 @@ void VKContext::check_for_macroblock_change(bool is_draw) {
 }
 
 void new_frame(VKContext &context) {
-    if (context.state.features.enable_memory_mapping) {
-        FrameDoneRequest request = { context.frame_timestamp };
-        context.state.request_queue.push(request);
+    VKState &state = context.state;
+    if (state.features.enable_memory_mapping) {
+        FrameDoneRequest request = { state.frame_timestamp };
+        state.request_queue.push(request);
 
-        context.state.surface_cache.clear_surfaces_changed();
+        state.surface_cache.clear_surfaces_changed();
     }
 
-    context.frame_timestamp++;
-    context.state.current_frame_idx = context.frame_timestamp % MAX_FRAMES_RENDERING;
+    state.frame_timestamp++;
+    state.current_frame_idx = state.frame_timestamp % MAX_FRAMES_RENDERING;
 
-    vk::Device device = context.state.device;
-    FrameObject &frame = context.state.frame();
+    vk::Device device = state.device;
+    FrameObject &frame = state.frame();
 
     // wait on all fences still present to make sure
     if (!frame.rendered_fences.empty()) {
         // wait for the fences, then reset them
 
-        if (context.state.features.enable_memory_mapping) {
+        if (state.features.enable_memory_mapping) {
             // this will underflow for the first MAX_FRAMES_RENDERING frames
             // but that's not an issue as frame.rendered_fences will be empty
-            uint64_t previous_frame_timestamp = context.frame_timestamp - MAX_FRAMES_RENDERING;
+            uint64_t previous_frame_timestamp = state.frame_timestamp - MAX_FRAMES_RENDERING;
 
             // the wait is done by the wait thread
-            std::unique_lock<std::mutex> lock(context.new_frame_mutex);
-            context.new_frame_condv.wait(lock, [&]() {
-                return context.last_frame_waited >= previous_frame_timestamp;
+            std::unique_lock<std::mutex> lock(state.new_frame_mutex);
+            state.new_frame_condv.wait(lock, [&]() {
+                return state.request_queue.is_aborted() || state.last_frame_waited >= previous_frame_timestamp;
             });
+            if (state.request_queue.is_aborted())
+                return;
         } else {
             auto result = device.waitForFences(frame.rendered_fences, VK_TRUE, std::numeric_limits<uint64_t>::max());
             if (result != vk::Result::eSuccess) {
@@ -624,7 +634,7 @@ void new_frame(VKContext &context) {
     context.last_vert_texture_count = ~0;
     context.last_frag_texture_count = ~0;
 
-    frame.frame_timestamp = context.frame_timestamp;
+    frame.frame_timestamp = state.frame_timestamp;
 }
 
 void signal_sync_object(VKState &state, SceGxmSyncObject *sync_object, uint32_t timestamp) {

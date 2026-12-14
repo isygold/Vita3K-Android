@@ -128,7 +128,11 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
       @Override
       public void run() {
         Emulator emu = (Emulator) SDL.getContext();
-        emu.getmOverlay().tick();
+        if (emu != null) {
+          InputOverlay overlay = emu.getmOverlay();
+          if (overlay != null)
+            overlay.tick();
+        }
       }
     }, 1000, 1000);
 
@@ -487,6 +491,17 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
   public void onDestroy()
   {
+    if (mTimer != null) {
+      mTimer.cancel();
+      mTimer = null;
+    }
+  }
+
+  @Override
+  protected void onDetachedFromWindow()
+  {
+    super.onDetachedFromWindow();
+    onDestroy();
   }
 
   private void setDpadState(InputOverlayDrawableDpad dpad, boolean up, boolean down, boolean left,

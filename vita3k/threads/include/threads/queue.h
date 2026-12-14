@@ -95,16 +95,28 @@ public:
         return queue_.size();
     }
 
+    bool is_aborted() const {
+        return aborted.load();
+    }
+
     void abort() {
-        aborted = true;
+        {
+            // Set the flag while holding the mutex so a thread that is about to wait
+            // cannot miss the notification and sleep forever.
+            std::unique_lock<std::mutex> mlock(mutex_);
+            aborted = true;
+        }
         condempty_.notify_all();
         cond_.notify_all();
     }
 
     void reset() {
-        std::queue<T> empty;
-        std::swap(queue_, empty);
-        aborted = false;
+        {
+            std::unique_lock<std::mutex> mlock(mutex_);
+            std::queue<T> empty;
+            std::swap(queue_, empty);
+            aborted = false;
+        }
     }
 
     void wait_empty() {

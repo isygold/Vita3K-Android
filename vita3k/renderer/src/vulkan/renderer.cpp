@@ -856,9 +856,16 @@ void VKState::late_init(const Config &cfg, const std::string_view game_id, MemSt
     pipeline_cache.init(support_rasterized_order_access);
 
     texture_cache.init(true, texture_folder(), game_id);
+
+    // The gpu wait thread must be running before any request is queued. Start it with the
+    // renderer rather than with a context: the queue is shared by every context.
+    if (features.enable_memory_mapping && !gpu_request_wait_thread.joinable())
+        gpu_request_wait_thread = std::thread([this, &mem]() { wait_thread_function(mem); });
 }
 
 void VKState::cleanup() {
+    stop_wait_thread();
+
     device.waitIdle();
 
     screen_renderer.cleanup();
@@ -1375,6 +1382,10 @@ void VKState::precompile_shader(const ShadersHash &hash) {
 }
 
 void VKState::preclose_action() {
+    // Stop the GPU request wait thread before the renderer and its Vulkan objects are torn down.
+    // This must happen here because the renderer is destroyed after the main loop has exited.
+    stop_wait_thread();
+
     // make sure we are in a game
     if (shaders_path.empty())
         return;

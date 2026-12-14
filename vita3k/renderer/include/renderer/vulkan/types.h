@@ -17,7 +17,6 @@
 
 #pragma once
 
-#include <atomic>
 #include <renderer/texture_cache.h>
 #include <renderer/types.h>
 
@@ -96,7 +95,7 @@ struct FrameObject {
     vk::CommandPool prerender_pool;
 
     std::vector<vk::Fence> rendered_fences;
-    // equals to context.frame_timestamp when the frame object is used
+    // equals to state.frame_timestamp when the frame object is used
     uint64_t frame_timestamp;
 
     // there are at most 16 different textures for a given stage
@@ -227,7 +226,6 @@ struct VKContext : public renderer::Context {
 
     MemState &mem;
 
-    uint64_t frame_timestamp = 1;
     uint64_t scene_timestamp = 1;
     std::vector<vk::CommandBuffer> cmdbuffers_to_submit = {};
 
@@ -319,17 +317,8 @@ struct VKContext : public renderer::Context {
     // only useful if shader interlock is enabled, to know if we need to transition
     bool last_draw_was_framebuffer_fetch;
 
-    // only used if memory mapping is enabled
-    std::mutex new_frame_mutex;
-    std::condition_variable new_frame_condv;
-    std::thread gpu_request_wait_thread;
-    uint64_t last_frame_waited = 0;
-
     explicit VKContext(VKState &state, MemState &mem);
-    ~VKContext() override;
-
-    // Shutdown flag so the GPU wait thread can exit cleanly when the emulator closes.
-    std::atomic<bool> shutdown_requested{false};
+    ~VKContext() override = default;
 
     void start_recording(bool first_in_scene = false);
     void start_render_pass(bool create_descriptor_set = true);
@@ -338,9 +327,6 @@ struct VKContext : public renderer::Context {
 
     // check (when the render target has macroblock set) if we are drawing to another block
     void check_for_macroblock_change(bool is_draw);
-
-private:
-    void wait_thread_function(const MemState &mem);
 };
 
 struct VKRenderTarget : public renderer::RenderTarget {
