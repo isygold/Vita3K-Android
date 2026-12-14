@@ -47,6 +47,12 @@ void VKContext::wait_thread_function(const MemState &mem) {
     };
 
     while (true) {
+        // Check if shutdown was requested (e.g., emulator closing or config change)
+        if (shutdown_requested.load()) {
+            LOG_INFO("GPU wait thread shutting down");
+            break;
+        }
+
         auto wait_request = state.request_queue.pop();
 
         if (!wait_request)
