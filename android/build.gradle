@@ -3,7 +3,6 @@ apply plugin: 'com.android.application'
 android {
 	namespace "org.vita3k.emulator"
 	compileSdk 34
-	ndkVersion "26.1.10909125"
 	buildFeatures {
 		buildConfig true
 	}
