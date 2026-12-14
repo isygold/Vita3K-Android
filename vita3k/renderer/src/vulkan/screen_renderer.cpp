@@ -84,22 +84,29 @@ bool ScreenRenderer::setup() {
     // preferred order : mailbox > fifo_relaxed > fifo > whatever
     // the only drawback for mailbox is that it draws more power, so maybe on a portable device use something else
     const auto present_modes = state.physical_device.getSurfacePresentModesKHR(surface);
-    // this one should always be available
-    present_mode = vk::PresentModeKHR::eImmediate;
-    for (const auto &mode : present_modes) {
-        if (mode == vk::PresentModeKHR::eMailbox) {
-            present_mode = mode;
-            break;
-        }
+    // FIFO is the only mode guaranteed by the Vulkan spec and it throttles
+    // presentation to the display refresh rate. Some stock Adreno drivers
+    // (notably the Adreno 610) hang or keep the GPU at 100% with mailbox,
+    // which freezes the device and leaves a white screen.
+    present_mode = vk::PresentModeKHR::eFifo;
+    if (!state.is_adreno_stock) {
+        // this one should always be available
+        present_mode = vk::PresentModeKHR::eImmediate;
+        for (const auto &mode : present_modes) {
+            if (mode == vk::PresentModeKHR::eMailbox) {
+                present_mode = mode;
+                break;
+            }
 
-        if (mode == vk::PresentModeKHR::eFifoRelaxed) {
-            present_mode = mode;
-        }
-        if (present_mode == vk::PresentModeKHR::eFifoRelaxed)
-            continue;
+            if (mode == vk::PresentModeKHR::eFifoRelaxed) {
+                present_mode = mode;
+            }
+            if (present_mode == vk::PresentModeKHR::eFifoRelaxed)
+                continue;
 
-        if (mode == vk::PresentModeKHR::eFifo) {
-            present_mode = mode;
+            if (mode == vk::PresentModeKHR::eFifo) {
+                present_mode = mode;
+            }
         }
     }
     LOG_INFO("Present mode: {}", vk::to_string(present_mode));
@@ -279,6 +286,17 @@ bool ScreenRenderer::acquire_swapchain_image(bool start_render_pass) {
     if (current_frame == swapchain_size + 1)
         current_frame = 0;
 
+    if (!surface_matches_window_size()) {
+        // On Android the surface can change size when the system bars are
+        // hidden/shown or during rotation. Rebuild before acquiring so the
+        // compositor never gets an out-of-date swapchain image.
+        if (!rebuild_swapchain_if_visible()) {
+            swapchain_image_idx = 0xDEADBEAF;
+            current_cmd_buffer = nullptr;
+            return false;
+        }
+    }
+
     if (swapchain)
         acquire_result = state.device.acquireNextImageKHR(swapchain,
             next_image_timeout, image_acquired_semaphores[current_frame], vk::Fence(), &swapchain_image_idx);
@@ -295,34 +313,39 @@ bool ScreenRenderer::acquire_swapchain_image(bool start_render_pass) {
         if (acquire_result == vk::Result::eErrorOutOfDateKHR
             || acquire_result == vk::Result::eSuboptimalKHR
             || acquire_result == vk::Result::eErrorSurfaceLostKHR) {
-            state.device.waitIdle();
-            destroy_swapchain();
-            int width, height;
-            SDL_Vulkan_GetDrawableSize(window, &width, &height);
-            // don't render anything when the window is minimized
-            if (width == 0 || height == 0)
-                return false;
-
-            if (acquire_result == vk::Result::eErrorSurfaceLostKHR)
+            if (acquire_result == vk::Result::eErrorSurfaceLostKHR) {
+                {
+                    std::lock_guard<std::mutex> lock(state.queue_mutex);
+                    state.device.waitIdle();
+                }
+                destroy_swapchain();
                 create(this->window);
+            }
 
-            create_swapchain();
-            if (swapchain)
-                need_rebuild = true;
+            rebuild_swapchain_if_visible();
         } else {
             LOG_WARN("Failed to get next image. Error: {}", vk::to_string(acquire_result));
         }
 
         // don't set it to ~0 so that imgui can differentiate when we are in game selection and when acquiring the image failed
         swapchain_image_idx = 0xDEADBEAF;
+        current_cmd_buffer = nullptr;
         return false;
     }
 
     // wait for the previous frame using this image to finish
     auto result = state.device.waitForFences(fences[swapchain_image_idx], VK_TRUE, next_image_timeout);
+    if (result == vk::Result::eTimeout) {
+        // The image has already been acquired, so bailing out here would leak
+        // it and leave its semaphore signaled. Wait for the GPU instead; the
+        // timeout only exists to detect a stalled driver.
+        LOG_WARN("Swapchain fence timed out, waiting for GPU to finish.");
+        result = state.device.waitForFences(fences[swapchain_image_idx], VK_TRUE, std::numeric_limits<uint64_t>::max());
+    }
     if (result != vk::Result::eSuccess) {
-        LOG_ERROR("Could not wait for fences.");
-        assert(false);
+        LOG_ERROR("Could not wait for fences: {}", vk::to_string(result));
+        swapchain_image_idx = 0xDEADBEAF;
+        current_cmd_buffer = nullptr;
         return false;
     }
     state.device.resetFences(fences[swapchain_image_idx]);
@@ -407,48 +430,43 @@ void ScreenRenderer::swap_window() {
         = { vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eTransfer };
     submit_info.setWaitSemaphores(wait_semaphores);
     submit_info.setWaitDstStageMask(dst_masks);
-    submit_info.setSignalSemaphores(image_ready_semaphores[current_frame]);
+    // Presentation may still be waiting on this semaphore after the submit
+    // fence signals. Index it by the acquired swapchain image so it is only
+    // reused once the same image is acquired again.
+    submit_info.setSignalSemaphores(image_ready_semaphores[swapchain_image_idx]);
     submit_info.setCommandBuffers(current_cmd_buffer);
-    state.general_queue.submit(submit_info, fences[swapchain_image_idx]);
 
     // then present the surface
     vk::PresentInfoKHR present_info{
         .waitSemaphoreCount = 1,
-        .pWaitSemaphores = &image_ready_semaphores[current_frame],
+        .pWaitSemaphores = &image_ready_semaphores[swapchain_image_idx],
         .swapchainCount = 1,
         .pSwapchains = &swapchain,
         .pImageIndices = &swapchain_image_idx,
     };
-        
-    auto result = state.general_queue.presentKHR(&present_info);
+
+    vk::Result result;
+    {
+        std::lock_guard<std::mutex> lock(state.queue_mutex);
+        state.general_queue.submit(submit_info, fences[swapchain_image_idx]);
+        result = state.general_queue.presentKHR(&present_info);
+    }
     if (result == vk::Result::eSuboptimalKHR) {
-        int width, height;
-        SDL_Vulkan_GetDrawableSize(window, &width, &height);
-
-        if (width != extent.width || height != extent.height) {
-            state.device.waitIdle();
+        if (!surface_matches_window_size()) {
+            rebuild_swapchain_if_visible();
+        }
+    } else if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eErrorSurfaceLostKHR) {
+        if (result == vk::Result::eErrorSurfaceLostKHR) {
+            {
+                std::lock_guard<std::mutex> lock(state.queue_mutex);
+                state.device.waitIdle();
+            }
             destroy_swapchain();
-            // don't render anything when the window is minimized
-            if (width == 0 || height == 0)
-                return;
-
-            create_swapchain();
-            need_rebuild = true;
+            create(this->window);
         }
-    } else if(result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eErrorSurfaceLostKHR){
-        state.device.waitIdle();
-        destroy_swapchain();
-
-        int width, height;
-        SDL_Vulkan_GetDrawableSize(window, &width, &height);
-
-        if (width > 0 && height > 0) {
-            create_swapchain();
-            if (swapchain)
-                need_rebuild = true;
-        }
+        rebuild_swapchain_if_visible();
     } else if (result != vk::Result::eSuccess) {
-        LOG_ERROR("Could not present KHR.");
+        LOG_ERROR("Could not present KHR: {}", vk::to_string(result));
         assert(false);
         return;
     }
@@ -560,6 +578,53 @@ void ScreenRenderer::create_render_pass() {
         stock_adreno_pass = state.device.createRenderPass(pass_info);
     }
 #endif
+}
+
+bool ScreenRenderer::rebuild_swapchain_if_visible() {
+    {
+        // vkDeviceWaitIdle must not race with queue submissions from another thread.
+        std::lock_guard<std::mutex> lock(state.queue_mutex);
+        state.device.waitIdle();
+    }
+    destroy_swapchain();
+    // All semaphores/fences are idle here; restart the frame index so it stays
+    // in range if the new swapchain has fewer images.
+    current_frame = 0;
+
+    int width, height;
+    SDL_Vulkan_GetDrawableSize(window, &width, &height);
+    // don't render anything when the window is minimized
+    if (width == 0 || height == 0)
+        return false;
+
+    create_swapchain();
+    if (!swapchain)
+        return false;
+
+    need_rebuild = true;
+    return true;
+}
+
+bool ScreenRenderer::surface_matches_window_size() {
+    if (!surface)
+        return true;
+
+    const auto caps = state.physical_device.getSurfaceCapabilitiesKHR(surface);
+    uint32_t width, height;
+    if (caps.currentExtent.width != std::numeric_limits<uint32_t>::max()) {
+        width = caps.currentExtent.width;
+        height = caps.currentExtent.height;
+    } else {
+        int w, h;
+        SDL_Vulkan_GetDrawableSize(window, &w, &h);
+        // if we're minimized, assume the current size is OK
+        if (w == 0 || h == 0)
+            return true;
+        width = static_cast<uint32_t>(w);
+        height = static_cast<uint32_t>(h);
+    }
+
+    return extent.width == width && extent.height == height;
 }
 
 void ScreenRenderer::create_surface_image() {

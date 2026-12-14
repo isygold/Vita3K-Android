@@ -30,7 +30,14 @@
 namespace renderer::vulkan {
 
 VKState::~VKState() {
-    stop_wait_thread();
+    if (device) {
+        // Destroy the Vulkan device while the SDL window and the ImGui backend
+        // are still valid. Leaving it to process teardown can leave the stock
+        // Adreno driver in a wedged state and produce a white screen on exit.
+        cleanup();
+    } else {
+        stop_wait_thread();
+    }
 }
 
 void VKState::stop_wait_thread() {
@@ -504,7 +511,10 @@ void VKContext::stop_recording(const SceGxmNotification &notif1, const SceGxmNot
     vk::SubmitInfo submit_info{};
     submit_info.setCommandBuffers(cmdbuffers_to_submit);
 
-    state.general_queue.submit(submit_info, fence);
+    {
+        std::lock_guard<std::mutex> lock(state.queue_mutex);
+        state.general_queue.submit(submit_info, fence);
+    }
     cmdbuffers_to_submit.clear();
     state.frame().rendered_fences.push_back(fence);
 

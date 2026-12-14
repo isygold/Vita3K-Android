@@ -434,11 +434,13 @@ static bool ImGui_ImplSdlVulkan_CreatePipeline(ImGui_VulkanState &state) {
 IMGUI_API void ImGui_ImplSdlVulkan_RenderDrawData(ImGui_VulkanState &state) {
     ImDrawData *draw_data = ImGui::GetDrawData();
     auto &vk_state = get_renderer(state);
+    [[maybe_unused]] bool started_clear_pass = false;
 
     if (vk_state.screen_renderer.swapchain_image_idx == ~0) {
         // this happen in the game selection screen
         if (!vk_state.screen_renderer.acquire_swapchain_image(true))
             return;
+        started_clear_pass = true;
     } else if (!vk_state.screen_renderer.current_cmd_buffer) {
         // Can happen while resizing the window
         return;
@@ -498,6 +500,28 @@ IMGUI_API void ImGui_ImplSdlVulkan_RenderDrawData(ImGui_VulkanState &state) {
         vk_state.allocator.unmapMemory(rb->VertexBufferAllocation);
         vk_state.allocator.unmapMemory(rb->IndexBufferAllocation);
     }
+
+#ifdef ANDROID
+    if (started_clear_pass && vk_state.is_adreno_stock) {
+        // The stock Adreno driver sometimes drops a render pass that contains
+        // both the swapchain clear and ImGui graphics, which shows up as a
+        // white/uninitialized frame. Draw the GUI in its own pass, like the
+        // in-game path already does for the screen and GUI.
+        vk_state.screen_renderer.current_cmd_buffer.endRenderPass();
+        vk::RenderPassBeginInfo pass_info{
+            .renderPass = vk_state.screen_renderer.stock_adreno_pass,
+            .framebuffer = vk_state.screen_renderer.swapchain_framebuffers[vk_state.screen_renderer.swapchain_image_idx],
+            .renderArea = {
+                .offset = { 0, 0 },
+                .extent = vk_state.screen_renderer.extent }
+        };
+        vk::ClearValue clear_color{
+            .color = { std::array<float, 4>{ 0.0f, 0.0f, 0.0f, 1.0f } }
+        };
+        pass_info.setClearValues(clear_color);
+        vk_state.screen_renderer.current_cmd_buffer.beginRenderPass(pass_info, vk::SubpassContents::eInline);
+    }
+#endif
 
     // Setup desired Vulkan state
     ImGui_ImplVulkan_SetupRenderState(state, draw_data, state.Pipeline, state.CommandBuffer, rb, fb_width, fb_height);
