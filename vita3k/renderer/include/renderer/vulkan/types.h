@@ -326,17 +326,10 @@ struct VKContext : public renderer::Context {
     uint64_t last_frame_waited = 0;
 
     explicit VKContext(VKState &state, MemState &mem);
+    ~VKContext() override;
 
-// Shutdown flag so the GPU wait thread can exit cleanly when the emulator closes
-std::atomic<bool> shutdown_requested{false};
-
-~VKContext() override {
-    // Signal the thread to stop, then wait for it to finish before destroying the mutex
-    shutdown_requested = true;
-    if (gpu_request_wait_thread.joinable()) {
-        gpu_request_wait_thread.join();
-    }
-}
+    // Shutdown flag so the GPU wait thread can exit cleanly when the emulator closes.
+    std::atomic<bool> shutdown_requested{false};
 
     void start_recording(bool first_in_scene = false);
     void start_render_pass(bool create_descriptor_set = true);

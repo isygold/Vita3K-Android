@@ -29,20 +29,41 @@
 
 namespace renderer::vulkan {
 
+VKContext::~VKContext() {
+    // Wake the request queue so a thread blocked in pop() can exit.
+    shutdown_requested = true;
+    state.request_queue.abort();
+
+    // Wait for the thread before destroying the mutexes and condition variables it uses.
+    if (gpu_request_wait_thread.joinable()) {
+        gpu_request_wait_thread.join();
+    }
+}
+
 void VKContext::wait_thread_function(const MemState &mem) {
     // try to wait for multiple fences at the same time if possible
     std::vector<vk::Fence> fences;
 
     auto wait_for_fences = [&]() {
-        if (!fences.empty()) {
-            auto result = state.device.waitForFences(fences, VK_TRUE, std::numeric_limits<uint64_t>::max());
-            if (result != vk::Result::eSuccess) {
-                LOG_ERROR("Could not wait for fences.");
-                assert(false);
+        while (!fences.empty()) {
+            // Use a finite timeout so shutdown can be detected even if a fence never becomes ready.
+            auto result = state.device.waitForFences(fences, VK_TRUE, 100'000'000ULL);
+            if (result == vk::Result::eSuccess) {
+                // don't reset them
+                fences.clear();
                 return;
             }
-            // don't reset them
+            if (result == vk::Result::eTimeout) {
+                if (shutdown_requested.load()) {
+                    fences.clear();
+                    return;
+                }
+                continue;
+            }
+            LOG_ERROR("Could not wait for fences.");
+            assert(false);
             fences.clear();
+            return;
         }
     };
 
