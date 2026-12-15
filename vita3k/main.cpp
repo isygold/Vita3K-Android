@@ -305,7 +305,9 @@ int main(int argc, char *argv[]) {
     // Pace GUI-only screens. On stock Adreno the full-screen Vita UI can keep
     // the GPU busy enough to starve SurfaceFlinger/SystemUI, so leave headroom
     // for composition instead of running the menu as fast as the display
-    // allows. In-game rendering keeps its own pacing.
+    // allows. This limiter is only used by the initial-setup and app-selector
+    // loops; game loading and paused-game loops keep 60 FPS, and active
+    // gameplay never calls it.
     std::chrono::steady_clock::time_point present = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point later = std::chrono::steady_clock::now();
 #ifdef __ANDROID__
@@ -315,16 +317,17 @@ int main(int argc, char *argv[]) {
 #else
     constexpr double gui_frame_time = 1000.0 / 60.0;
 #endif
+    constexpr double game_ui_frame_time = 1000.0 / 60.0;
     LOG_INFO("GUI frame pacing: {:.2f} ms per frame", gui_frame_time);
 
-    auto wait_for_frame_done = [&]() {
+    auto wait_for_frame_done = [&](double frame_time) {
         // get the current time & get the time we worked for
         present = std::chrono::steady_clock::now();
         std::chrono::duration<double, std::milli> work_time = present - later;
         // check if we are running faster than the target frame time
-        if (work_time.count() < gui_frame_time) {
+        if (work_time.count() < frame_time) {
             // sleep for delta time.
-            std::chrono::duration<double, std::milli> delta_ms(gui_frame_time - work_time.count());
+            std::chrono::duration<double, std::milli> delta_ms(frame_time - work_time.count());
             std::this_thread::sleep_for(delta_ms);
         }
         // save the later time
@@ -336,7 +339,7 @@ int main(int argc, char *argv[]) {
         gui::pre_init(gui, emuenv);
         if (!emuenv.cfg.initial_setup) {
             while (!emuenv.cfg.initial_setup) {
-                wait_for_frame_done();
+                wait_for_frame_done(gui_frame_time);
                 if (handle_events(emuenv, gui)) {
                     gui::draw_begin(gui, emuenv);
                     gui::draw_initial_setup(gui, emuenv);
@@ -400,7 +403,7 @@ int main(int argc, char *argv[]) {
 
         // Application not provided via argument, show app selector
         while (run_type == app::AppRunType::Unknown) {
-            wait_for_frame_done();
+            wait_for_frame_done(gui_frame_time);
 
             if (handle_events(emuenv, gui)) {
                 gui::draw_begin(gui, emuenv);
@@ -529,7 +532,7 @@ int main(int argc, char *argv[]) {
 #ifdef TRACY_ENABLE
         ZoneScopedN("Game loading"); // Tracy - Track game loading loop scope
 #endif
-        wait_for_frame_done();
+        wait_for_frame_done(game_ui_frame_time);
 
         // Driver acto!
         renderer::process_batches(*emuenv.renderer.get(), emuenv.renderer->features, emuenv.mem, emuenv.cfg);
@@ -555,7 +558,7 @@ int main(int argc, char *argv[]) {
         ZoneScopedN("Game rendering"); // Tracy - Track game rendering loop scope
 #endif
         if (emuenv.kernel.is_threads_paused())
-            wait_for_frame_done();
+            wait_for_frame_done(game_ui_frame_time);
 
         // Driver acto!
         renderer::process_batches(*emuenv.renderer.get(), emuenv.renderer->features, emuenv.mem, emuenv.cfg);
