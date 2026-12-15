@@ -10,6 +10,8 @@
 
 **Status:** **Verified fixed on the test device with `3c991f4f`.** After installing the rebuilt APK, the device owner reported: “it is finally fixed!” The 30 FPS cap is GUI-only on stock Adreno (initial setup and app selector); game loading and paused-game UI stay at 60 FPS, and active gameplay never calls the limiter. The raw kgsl `gpubusy` metric was not re-measured on this build: it was still ~99.5% on the welcome screen in the earlier `ccf548d1` trace, so the log does not claim that metric dropped. See [Caveats and open items](#11-caveats-and-open-items).
 
+> **Author-attribution note (2026-12-15):** The commits in this log were rewritten to correct the Git author and committer from `isygold <isygold@local>` to `AGBOOLA ISRAEL OLUWAGBOGO <israelagboola53@gmail.com>`. Hashes printed in the historical sections and in the CI artifact name are the original pre-rewrite hashes; their rewritten equivalents are in [Appendix D](#appendix-d--commit-hash-rewrite-map). CI run IDs and artifact bytes are unchanged.
+
 ---
 
 ## 1. Executive summary
@@ -656,3 +658,29 @@ d2e3d11b1d2e876470c4a256c939136f2898e080c65d934c42372c823de672c2  android-reldeb
 $ stat -c '%s' android-reldebug.apk
 31769372
 ```
+
+## Appendix D — Commit hash rewrite map
+
+On 2026-12-15 the 17 commits below were replayed onto `72cee295` (`upstream/android`) with the corrected author and committer. Every replayed commit has an identical tree to its original; only the author/committer identity and the resulting hash changed. The historical sections above and the CI artifact name keep the original hashes; use this table to resolve them to the current branch hashes.
+
+| Original | Rewritten | Subject |
+| --- | --- | --- |
+| `1c8b5e92` | `989ebd36` | Fix GPU freeze/reboot on Adreno 610/Snapdragon 680: add shutdown flag and thread cleanup in VKContext |
+| `d4b82072` | `32037699` | Update upload-artifact action from v3 to v4 |
+| `126b067f` | `ba82644a` | Update NDK version from 26 to 25 for compatibility |
+| `372ef081` | `5d3a16a7` | Fix NDK version to 26.1.10909125 for Gradle plugin compatibility |
+| `3e1623ca` | `5959f950` | Remove ndkVersion let Gradle SDK manager handle NDK |
+| `054ecd14` | `77c0cf20` | Raise minSdk to 28 for Boost getrandom support |
+| `a1b3e2e8` | `2cce09ae` | Fix Vulkan GPU wait thread shutdown |
+| `36246270` | `a182235b` | Build and upload debug APK in Android CI |
+| `3bfe784b` | `c3913400` | Build optimized RelWithDebInfo APK for performance testing |
+| `68f835a4` | `abd5bc9a` | Fix renderer wait-thread ownership and Android exit teardown |
+| `1576b5b5` | `da8d7403` | Fix GUI white flash: remove overlay SurfaceView and race |
+| `77d8865d` | `845e49c8` | Fix Adreno white screen and Vulkan queue hazards |
+| `ccf548d1` | `51953230` | Fix suboptimal acquire and finish teardown wakeups |
+| `09a47d9c` | `f22ee7f3` | Pace GUI-only frames on stock Adreno |
+| `3c991f4f` | `7ee049a0` | Keep game loading and paused loops at 60 FPS |
+| `c2a0a2d1` | `f5842726` | Document Adreno GUI pacing and in-game scope |
+| `d6a98b8b` | `0064c9f0` | Mark 3c991f4f verified fixed on device |
+
+The corrected identity is `AGBOOLA ISRAEL OLUWAGBOGO <israelagboola53@gmail.com>`. The `android` branch now points at `a182235b` (the rewritten `36246270`); `perf/reldebug` carries the replayed performance commits plus the note commit that adds this appendix. CI run IDs, APK bytes, and the `vita3k-3c991f4f-reldebug.apk` artifact name are unchanged.
