@@ -432,8 +432,7 @@ void draw_start_screen(GuiState &gui, EmuEnvState &emuenv) {
 
     const auto draw_list = ImGui::GetBackgroundDrawList();
 
-    // Draw black background for full screens
-    draw_list->AddRectFilled(ImVec2(0.f, 0.f), ImGui::GetIO().DisplaySize, IM_COL32(0.f, 0.f, 0.f, 255.f), 0.f, ImDrawFlags_RoundCornersAll);
+    // The swapchain render pass already cleared the frame to black.
 
     ImGui::SetNextWindowPos(WINDOW_POS, ImGuiCond_Always);
     ImGui::SetNextWindowSize(WINDOW_SIZE, ImGuiCond_Always);

@@ -481,7 +481,8 @@ void draw_user_management(GuiState &gui, EmuEnvState &emuenv) {
     ImGui::SetNextWindowBgAlpha(0.f);
     ImGui::Begin("##user_management", &gui.vita_area.user_management, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
 
-    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.f, 0.f), ImGui::GetIO().DisplaySize, IM_COL32(0.f, 0.f, 0.f, 255.f), 0.f, ImDrawFlags_RoundCornersAll);
+    // The swapchain render pass already cleared the frame to black. The
+    // full-screen image or fallback fill below covers the window anyway.
 
     const ImVec2 WINDOW_POS_MAX(WINDOW_POS.x + WINDOW_SIZE.x, WINDOW_POS.y + WINDOW_SIZE.y);
     if (gui.apps_background.contains("NPXS10013"))

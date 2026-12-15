@@ -302,11 +302,41 @@ int main(int argc, char *argv[]) {
 
     init_libraries(emuenv);
 
+    // Pace GUI-only screens. On stock Adreno the full-screen Vita UI can keep
+    // the GPU busy enough to starve SurfaceFlinger/SystemUI, so leave headroom
+    // for composition instead of running the menu as fast as the display
+    // allows. In-game rendering keeps its own pacing.
+    std::chrono::steady_clock::time_point present = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point later = std::chrono::steady_clock::now();
+#ifdef __ANDROID__
+    const double gui_frame_time = (emuenv.renderer && emuenv.renderer->is_adreno_stock)
+        ? (1000.0 / 30.0)
+        : (1000.0 / 60.0);
+#else
+    constexpr double gui_frame_time = 1000.0 / 60.0;
+#endif
+    LOG_INFO("GUI frame pacing: {:.2f} ms per frame", gui_frame_time);
+
+    auto wait_for_frame_done = [&]() {
+        // get the current time & get the time we worked for
+        present = std::chrono::steady_clock::now();
+        std::chrono::duration<double, std::milli> work_time = present - later;
+        // check if we are running faster than the target frame time
+        if (work_time.count() < gui_frame_time) {
+            // sleep for delta time.
+            std::chrono::duration<double, std::milli> delta_ms(gui_frame_time - work_time.count());
+            std::this_thread::sleep_for(delta_ms);
+        }
+        // save the later time
+        later = std::chrono::steady_clock::now();
+    };
+
     GuiState gui;
     if (!cfg.console) {
         gui::pre_init(gui, emuenv);
         if (!emuenv.cfg.initial_setup) {
             while (!emuenv.cfg.initial_setup) {
+                wait_for_frame_done();
                 if (handle_events(emuenv, gui)) {
                     gui::draw_begin(gui, emuenv);
                     gui::draw_initial_setup(gui, emuenv);
@@ -362,25 +392,6 @@ int main(int argc, char *argv[]) {
         else if (emuenv.cfg.content_path.has_value())
             emuenv.cfg.content_path.reset();
     }
-
-    std::chrono::system_clock::time_point present = std::chrono::system_clock::now();
-    std::chrono::system_clock::time_point later = std::chrono::system_clock::now();
-    constexpr double frame_time = 1000.0 / 60.0;
-
-    auto wait_for_frame_done = [&]() {
-        // get the current time & get the time we worked for
-        present = std::chrono::system_clock::now();
-        std::chrono::duration<double, std::milli> work_time = present - later;
-        // check if we are running faster than ~60fps (16.67ms)
-        if (work_time.count() < frame_time) {
-            // sleep for delta time.
-            std::chrono::duration<double, std::milli> delta_ms(frame_time - work_time.count());
-            auto delta_ms_duration = std::chrono::duration_cast<std::chrono::milliseconds>(delta_ms);
-            std::this_thread::sleep_for(std::chrono::milliseconds(delta_ms_duration.count()));
-        }
-        // save the later time
-        later = std::chrono::system_clock::now();
-    };
 
     if (!cfg.console) {
 #if USE_DISCORD
