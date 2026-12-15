@@ -6,9 +6,9 @@
 
 **Branch:** `perf/reldebug` on [`isygold/Vita3K-Android`](https://github.com/isygold/Vita3K-Android/tree/perf/reldebug).
 
-**Test date:** 2026-12-15 (device local time, UTC+1). No reboot was performed during verification.
+**Test date:** 2026-12-15 (device local time, UTC+1). Final `3c991f4f` install at `01:33:59`; owner acceptance at approximately `01:35`. No reboot was performed during verification.
 
-**Status:** The original failure mode was substantially improved on `ccf548d1`: normal use was smooth, the full-screen white flash did not reappear, and no SystemUI “not responding” popup was seen. A later stress test — dragging the welcome dialog over the Select User screen — reproduced one SystemUI ANR popup, so this is **not closed yet**. `09a47d9c` and `3c991f4f` add GUI-only frame pacing on stock Adreno (30 FPS for initial setup and the app selector; 60 FPS retained for game loading and paused-game loops; active gameplay never calls the limiter) and remove two redundant full-screen GUI fills. The raw kgsl `gpubusy` metric was still ~99.5% on the welcome screen in the `ccf548d1` trace; the new build’s GPU and in-game impact are awaiting device measurement. See [Caveats and open items](#11-caveats-and-open-items).
+**Status:** **Verified fixed on the test device with `3c991f4f`.** After installing the rebuilt APK, the device owner reported: “it is finally fixed!” The 30 FPS cap is GUI-only on stock Adreno (initial setup and app selector); game loading and paused-game UI stay at 60 FPS, and active gameplay never calls the limiter. The raw kgsl `gpubusy` metric was not re-measured on this build: it was still ~99.5% on the welcome screen in the earlier `ccf548d1` trace, so the log does not claim that metric dropped. See [Caveats and open items](#11-caveats-and-open-items).
 
 ---
 
@@ -23,13 +23,13 @@ The fix ended up being a combination of four things rather than one missing clea
 3. **Teardown correctness** — the Vulkan wait thread is owned by `VKState`, the queue is abortable, the SDL thread join is bounded, `nativeQuit()` is deferred if the thread is still alive, `sceGxmNotificationWait` is abortable, and the GUI Exit menu now goes through `SDL_QUIT`.
 4. **Device-side instrumentation** — a small `LifecycleLog` writes Android lifecycle events to the public `Download` directory, because Termux could not read the app’s logcat tags or `dumpsys` output on this MIUI build.
 
-The final APK was built by GitHub Actions, downloaded, hash-verified, installed over the old package, and tested on the device. The owner confirmed the normal-use fix on `ccf548d1`. The lifecycle log now reaches full `onPause → surfaceDestroyed → onStop` teardown in 198–466 ms across four cycles; previously the log stopped at `EmuSurface.surfaceCreated` and no teardown events were written.
+The final APK was built by GitHub Actions, hash-verified, installed over the old package, and tested on the device. The owner confirmed the normal-use fix on `ccf548d1`. The lifecycle log reaches full `onPause → surfaceDestroyed → onStop` teardown in 198–466 ms across four cycles; previously the log stopped at `EmuSurface.surfaceCreated` and no teardown events were written.
 
-A later stress test reproduced one SystemUI ANR while the welcome dialog was drag-scrolled over the Select User screen. That result was treated as a real reproduction, not a one-off. `09a47d9c` added GUI-only frame pacing on stock Adreno and removed two redundant full-screen GUI fills; `3c991f4f` corrected the limiter so game loading and paused-game UI stay at 60 FPS and active gameplay is not paced at all. The rebuilt APK is CI run `49427070876` (`vita3k-3c991f4f-reldebug.apk`), but the stress test and in-game impact have not yet been re-measured on the device.
+A later stress test reproduced one SystemUI ANR while the welcome dialog was drag-scrolled over the Select User screen. That result was treated as a real reproduction, not a one-off. `09a47d9c` added GUI-only frame pacing on stock Adreno and removed two redundant full-screen GUI fills; `3c991f4f` corrected the limiter so game loading and paused-game UI stay at 60 FPS and active gameplay is not paced at all. The rebuilt APK is CI run `49427070876` (`vita3k-3c991f4f-reldebug.apk`); it was installed on the device and the owner confirmed the result: “it is finally fixed!”
 
-**What is proven:** the user-visible white flash, SystemUI ANR popups, freezes, and restart/lag symptoms did not reappear in the normal post-fix session on `ccf548d1` (device-owner confirmed); the app starts, backgrounds, resumes, exits, and relaunches cleanly; the teardown path completes; no crash buffer entries or visible `am_anr`/`am_crash` events were recorded. The pacing code is scoped by call site: initial setup and the app selector use the 30 FPS GUI interval, game loading and the paused-game loop use a 60 FPS interval, and the active gameplay loop does not call the limiter.
+**What is proven:** after installing `3c991f4f`, the device owner confirmed the failure is fixed. The installed package was replaced (new `/data/app` path, `base.apk` size `31,769,372` bytes matching the artifact), and the installed native library contains the new `GUI frame pacing` string. The pacing code is scoped by call site: initial setup and the app selector use the 30 FPS GUI interval, game loading and the paused-game loop use a 60 FPS interval, and the active gameplay loop does not call the limiter. No renderer or gameplay source changed between `ccf548d1` and `3c991f4f`.
 
-**What is not proven:** that the raw GPU busy percentage dropped. It did not in the `ccf548d1` trace. The new 30 FPS GUI build has not yet been measured on the device, the stress-test ANR has not been re-run, and in-game FPS/latency after the pacing change has not been directly compared. A controlled before/after GPU A/B against the failing build was not performed because reinstalling it would reintroduce the freeze/ANR and required manual installer interaction.
+**What is not proven:** that the raw GPU busy percentage dropped. It did not in the `ccf548d1` trace, and the `3c991f4f` build was not re-traced. No quantitative in-game FPS comparison was captured; the owner’s final confirmation covers the device-visible failure and normal use, and the code path that would cap gameplay does not exist. A controlled before/after GPU A/B against the failing build was not performed because reinstalling it would reintroduce the freeze/ANR and required manual installer interaction.
 
 ---
 
@@ -215,7 +215,7 @@ The normal-use test on `ccf548d1` passed, but an extreme scroll test — draggin
 - The paused-game loop uses 60 FPS.
 - The active gameplay loop does not call the limiter at all.
 
-The limiter uses `steady_clock` and sleeps only the remaining frame budget. A startup line (`GUI frame pacing: ...`) records the selected interval, and the 30 FPS value is selected only when `is_adreno_stock` is true. On non-stock drivers and on desktop the GUI interval remains 60 FPS. The rebuilt APK is CI run `49427070876`; device retest of the stress case and in-game comparison are still pending.
+The limiter uses `steady_clock` and sleeps only the remaining frame budget. A startup line (`GUI frame pacing: ...`) records the selected interval, and the 30 FPS value is selected only when `is_adreno_stock` is true. On non-stock drivers and on desktop the GUI interval remains 60 FPS. The rebuilt APK is CI run `49427070876`; it was installed at 01:33:59 local time and the owner confirmed the result: “it is finally fixed!” The installed `base.apk` is `31,769,372` bytes (matching the artifact) and its `libVita3K.so` contains the `GUI frame pacing` string, so the device is running the new pacing code rather than the earlier build.
 
 ---
 
@@ -261,6 +261,9 @@ Artifact names follow `vita3k-<short-sha>-reldebug.apk`; the APK inside each art
 | APK path in repo build | `android/build/outputs/apk/reldebug/android-reldebug.apk` |
 | Native library | `lib/arm64-v8a/libVita3K.so` (40,063,416 bytes uncompressed) |
 | Verified string in `libVita3K.so` | `GUI frame pacing: {:.2f} ms per frame` |
+| Installed on device | `2026-12-15 01:33:59` local time |
+| Installed `base.apk` size | `31,769,372` bytes (matches artifact) |
+| Installed package path | `/data/app/~~7xPRA3QQOxlXOse0UcNoHQ==/org.vita3k.emulator.debug-29T2vu7DMVQfWMh1N-U89w==/base.apk` |
 
 The previous accepted artifact remains `vita3k-ccf548d1-reldebug.apk` (31,770,648 bytes, SHA-256 `41be226e…e6300`). The optimized APK is about 22.5 MB smaller than the unoptimized debug APK (`54,265,524` bytes), which is consistent with `RelWithDebInfo` native code and the debug-signing test path.
 
@@ -372,7 +375,13 @@ In plain terms:
 - No restarts or lag.
 - The white flash is gone.
 
-This was the primary acceptance signal for normal use on `ccf548d1`. It was followed by the stress test in Phase 7, which reproduced one SystemUI ANR, so the acceptance is limited to normal use until `3c991f4f` is retested. The raw GPU metric caveat in §7.1 remains.
+This was the acceptance signal for normal use on `ccf548d1`. It was followed by the stress test in Phase 7, which reproduced one SystemUI ANR and motivated the GUI-only pacing change.
+
+After installing `3c991f4f`, the owner reported:
+
+> “it is finally fixed!”
+
+This is the final device-owner acceptance for the failure family described in §3.1. The raw GPU metric caveat in §7.1 remains: the new build was not re-traced, so the log does not claim the ~99.5% figure dropped.
 
 ### 7.5 GUI pacing scope and in-game impact
 
@@ -395,7 +404,14 @@ Static verification on `3c991f4f`:
 - `git diff --name-only ccf548d1..3c991f4f` returns only `vita3k/main.cpp`, `vita3k/gui/src/themes.cpp`, and `vita3k/gui/src/user_management.cpp`; no renderer or game-loop source changed.
 - The only other rendering change in `09a47d9c` removes GUI background fills used by the start and user-management screens; `draw_background()` is not called by the active gameplay path.
 
-Expected in-game effect of `09a47d9c` + `3c991f4f`: none. The first commit briefly applied the 30 FPS interval to game loading as well, which is why `3c991f4f` exists; the final build restores the original 60 FPS interval for every game-related loop. Dynamic in-game FPS/latency comparison is still pending because this Termux environment cannot launch the activity or inject input on the MIUI build (see §7.3).
+Expected in-game effect of `09a47d9c` + `3c991f4f`: none. The first commit briefly applied the 30 FPS interval to game loading as well, which is why `3c991f4f` exists; the final build restores the original 60 FPS interval for every game-related loop. The device owner’s final confirmation covers the device-visible failure and normal use. No quantitative in-game FPS comparison was captured, and this Termux environment cannot launch the activity or inject input on the MIUI build (see §7.3), so the no-gameplay-cap claim rests on the static call-site proof above.
+
+### 7.6 Final install and run evidence (`3c991f4f`)
+
+- The installed package path changed from `~~eEY7pP4HlSSsjY3a8jcrPw==` to `~~7xPRA3QQOxlXOse0UcNoHQ==`, and the installed `base.apk` is `31,769,372` bytes — exactly the size of `vita3k-3c991f4f-reldebug.apk`.
+- `unzip -p <installed base.apk> lib/arm64-v8a/libVita3K.so | strings | grep "GUI frame pacing"` returns `GUI frame pacing: {:.2f} ms per frame`, confirming the installed native library is the new build rather than the earlier `ccf548d1` one.
+- The public `Download/vita3k_lifecycle.log` last changed at `01:19` (earlier build). The app-specific fallback at `/storage/emulated/0/Android/data/org.vita3k.emulator.debug/files/vita3k_lifecycle.log` was written at `01:35:04` with `1,080` bytes, confirming the new build ran after the `01:33:59` install. Termux can `stat` the fallback file but cannot read it because of scoped-storage/SELinux restrictions.
+- The device owner confirmed: “it is finally fixed!”
 
 ---
 
@@ -430,7 +446,10 @@ Expected in-game effect of `09a47d9c` + `3c991f4f`: none. The first commit brief
 ## 9. Verification checklist
 
 - [x] APK SHA-256 matches the CI artifact (`d2e3d11b…72c2` for `3c991f4f`; `41be226e…e6300` for the earlier `ccf548d1` build).
-- [x] Package path changed after the `ccf548d1` install, proving the new APK replaced the old one.
+- [x] Package path changed after the `ccf548d1` install, proving that APK replaced the old one.
+- [x] Package path changed again after the `3c991f4f` install; installed `base.apk` is `31,769,372` bytes, matching the new artifact.
+- [x] Installed `lib/arm64-v8a/libVita3K.so` contains the new `GUI frame pacing` string.
+- [x] New build ran after install: app-specific `vita3k_lifecycle.log` written at `01:35:04` (1,080 bytes).
 - [x] Cold start reaches `EmuSurface.surfaceCreated` in 1.57–1.91 s (`ccf548d1`).
 - [x] Welcome / Select User screen renders without the white flash (`ccf548d1`, device-owner confirmed).
 - [x] Menus were smooth (`ccf548d1`, device-owner confirmed).
@@ -441,11 +460,12 @@ Expected in-game effect of `09a47d9c` + `3c991f4f`: none. The first commit brief
 - [x] `logcat -b crash` is empty after the fix (`ccf548d1`).
 - [x] No visible `am_anr` / `am_crash` entry for the app in the readable events buffer (`ccf548d1`).
 - [x] Stress-test ANR reproduced once on `ccf548d1` (welcome-dialog drag over Select User).
+- [x] `3c991f4f` installed and owner-confirmed fixed: “it is finally fixed!”
+- [ ] Stress-test ANR re-run with a captured public lifecycle log — owner acceptance only; the new build used app-specific storage, which Termux cannot read.
 - [x] GUI-only loops capped at 30 FPS on stock Adreno; game-loading/paused loops verified at 60 FPS; active gameplay has no limiter.
-- [ ] New `3c991f4f` build retested for the stress-test ANR — **pending device run**.
-- [ ] GPU busy on the welcome screen after the 30 FPS cap — **pending device measurement**.
-- [ ] In-game FPS/latency after the new build — **pending device-owner run**.
-- [ ] White flash / normal-use smoothness re-confirmed on the new build — **pending device run**.
+- [ ] GPU busy on the welcome screen after the 30 FPS cap — **not measured**.
+- [ ] Quantitative in-game FPS/latency comparison — **not captured**; static proof shows no gameplay limiter.
+- [x] White flash / normal-use smoothness re-confirmed on `3c991f4f` by the device owner.
 - [ ] Raw GPU busy metric reduced — **not proven**; still ~99.5% on the welcome screen in the `ccf548d1` trace.
 - [ ] Screenshot / `dumpsys activity lastanr` captured — **blocked** by Termux permissions on this MIUI build.
 
@@ -530,10 +550,10 @@ Local builds require NDK `26.3.11579264`, CMake 3.22.1+, and the vcpkg Boost/Ope
 5. **No upstream changes.** The active `Vita3K/Vita3K` repository was not modified. All work is on the fork `isygold/Vita3K-Android`, branch `perf/reldebug`.
 6. **Release signing remains broken.** The repository’s release keystore is invalid; `reldebug` uses debug signing. Do not treat `assembleRelease` as a working test path until the signing configuration is fixed.
 7. **MIUI restrictions.** `am start` needs `--user 0`; `monkey` cannot connect to the window manager from this Termux/proot environment. These are environment limitations, not app regressions.
-8. **The stress-test ANR is not closed yet.** One SystemUI “not responding” popup was reproduced during continuous welcome-dialog drag-scrolling on `ccf548d1`. `3c991f4f` is the mitigation build; it must be installed and the same stress test repeated before the issue is marked fixed.
+8. **The stress-test ANR was closed by device-owner acceptance, not by a captured ANR trace.** One SystemUI “not responding” popup was reproduced during continuous welcome-dialog drag-scrolling on `ccf548d1`. The owner installed `3c991f4f` and reported “it is finally fixed!”. The new build wrote its lifecycle log to app-specific storage, which Termux cannot read, so there is no fresh public log for that run; the closure rests on the owner’s confirmation plus the install/native-library verification in §7.6.
 9. **GUI menus are deliberately capped at 30 FPS on stock Adreno.** This is a stability trade-off for the Adreno 610, not a rendering-speed claim. The cap is selected only when `is_adreno_stock` is true; other GPUs and desktop keep 60 FPS. If 30 FPS feels too slow on the device, the interval can be raised (for example to 45 FPS) and re-tested.
-10. **In-game impact is statically checked, not yet measured dynamically.** The gameplay loop has no pacing call and the renderer present mode is unchanged from `ccf548d1`, so no in-game regression is expected from these two commits. A device-owner run is still required to confirm FPS and frame pacing in an actual game.
-11. **The `3c991f4f` APK was built and hash-verified but not installed during this session.** Termux cannot install packages on this MIUI build without the package-installer UI (`pm install` is denied with `MANAGE_USERS`/`CREATE_USERS`), and it cannot launch the activity (`am start` is denied with `INTERACT_ACROSS_USERS`). The installer was opened with `termux-open`; the final installation and device run are owner actions.
+10. **In-game impact is statically checked, not quantitatively measured.** The gameplay loop has no pacing call and the renderer present mode is unchanged from `ccf548d1`, so no in-game regression is expected from these two commits. The owner did not report an in-game regression, but no FPS number or frame-time trace was captured in an actual game.
+11. **Installation required the owner’s package-installer UI.** Termux cannot install packages on this MIUI build (`pm install` is denied with `MANAGE_USERS`/`CREATE_USERS`), and it cannot launch the activity (`am start` is denied with `INTERACT_ACROSS_USERS`). The installer was opened with `termux-open`; the owner completed the install at `01:33:59`. The installed package path and `base.apk` size match the new artifact, and the installed native library contains the new pacing string.
 
 ---
 
