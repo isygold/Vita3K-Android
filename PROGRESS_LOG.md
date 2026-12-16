@@ -588,6 +588,66 @@ Local builds require NDK `26.3.11579264`, CMake 3.22.1+, and the vcpkg Boost/Ope
 
 ---
 
+## 13. Unit 13 (`PCSF00034`) load failure fix (2026-12-16)
+
+**Status:** fix committed, CI-built, and copied to the device; on-device launch verification pending.
+
+### 13.1 Symptom and investigation
+
+Launching the cleaned Unit 13 dump failed immediately in Vita3K Android with:
+
+> `Failed to load "/storage/emulated/0/Download/PS_VITA/ux0/app/PCSF00034/eboot.bin". Check vita3k.log to see console output for details.`
+
+That dialog is shown whenever `load_app_impl` returns any non-`Success` exit code; it always prints the `eboot.bin` path even when the failure happens after the main module has loaded.
+
+Checks performed offline:
+
+- The installed `ux0/app/PCSF00034` tree matches all 956 files in `/storage/emulated/0/Download/Unit13-clean.vpk` (identical per-file hashes).
+- Clean `eboot.bin` (`f83493b41cd4e20318624b84de99f45c11b0f99bbc68a98d2b827b91e90e8448`) differs from the original Vitamin VPK eboot only in the 3-byte `module_start` patch (`0xfbfe40` → `0x93681`), bypassing the Vitamin stub.
+- The clean eboot is a valid `ET_SCE_EXEC` SELF with two plaintext (encryption `2`) `PT_LOAD` segments, and its module info import table parses cleanly. Its `SceProcessParam` has `process_preload_disabled` (offset `0x24`) = `0`, so preloads were not disabled.
+- Unit 13's `sce_module/` contains only `libfios3.suprx` and `libult.suprx`; it does **not** ship `libc.suprx` or `libfios2.suprx`. All 56 `SceFios3` function NIDs imported by the eboot exist in both the app's `libfios3.suprx` and the firmware's `vs0/sys/external/libfios2.suprx` exports, so the NIDs are covered by the LLE firmware module once it is loaded.
+
+### 13.2 Root cause
+
+In `vita3k/interface.cpp` (`load_app_impl`), the preload helper used a single directory-level `is_app` flag:
+
+```cpp
+const auto is_app = fs::exists(module_app_path) && !fs::is_empty(module_app_path);
+...
+if (load_from_app)
+    lib_load_list.emplace_back(fmt::format("app0:sce_module/{}.suprx", name));
+else
+    lib_load_list.emplace_back(fmt::format("vs0:sys/external/{}.suprx", name));
+```
+
+`libc` and `libfios2` were added with `load_from_app = is_app`. Because Unit 13 has a non-empty `sce_module/`, Vita3K queued `app0:sce_module/libc.suprx` and `app0:sce_module/libfios2.suprx`. Neither file exists in Unit 13, so `load_module` returned `SCE_ERROR_ERRNO_ENOENT` and `load_app_impl` aborted with `FileNotFound` before the game ever started. Games without `sce_module/` (for example Limbo, `PCSE00268`, which has no `sce_module/` and preloads the same modules from `vs0`) were unaffected.
+
+Upstream Vita3K later fixed the same class of bug by checking each preload file individually and falling back to firmware.
+
+### 13.3 Fix
+
+Commit [`1de0b638`](https://github.com/isygold/Vita3K-Android/commit/1de0b638) — *Fall back to firmware preload modules when app0 lacks them* — changes the preload helper to:
+
+- test `app0:sce_module/<name>.suprx` when app copies are preferred (`load_from_app`);
+- fall back to `vs0:sys/external/<name>.suprx` when the app copy is absent but the firmware copy exists;
+- skip the entry entirely when neither copy exists.
+
+`libc` and `libfios2` pass `load_from_app = true`; other preloads remain firmware-only as before. No other behavior was changed; the input VPK and installed files were not modified.
+
+### 13.4 Build and artifacts
+
+- CI run: [`49876587245`](https://github.com/isygold/Vita3K-Android/actions/runs/49876587245) — **success** (Gradle + upload artifact).
+- Artifact: `vita3k-1de0b638-reldebug.apk`
+- Device copy: `/storage/emulated/0/Download/vita3k-1de0b638-reldebug.apk`
+- Size: `31771744` bytes
+- SHA-256: `2b66a8fd4bf5e13c922041c0cd3409c14436005a9c580f53321b600f16ea9429`
+
+### 13.5 Verification
+
+Offline verification confirms the code change and the APK artifact/hash above. Device launch of Unit 13 with build `1de0b638` is the pending confirmation step; update this section with the owner's result once the device test is reported.
+
+---
+
 ## Appendix A — Lifecycle log excerpt (`ccf548d1`, local time UTC+1)
 
 ```
