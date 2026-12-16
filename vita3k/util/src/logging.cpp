@@ -34,6 +34,9 @@ namespace logging {
 static const fs::path &LOG_FILE_NAME = "vita3k.log";
 static const char *LOG_PATTERN = "%^[%H:%M:%S.%e] |%L| [%!]: %v%$";
 std::vector<spdlog::sink_ptr> sinks;
+#ifdef ANDROID
+bool public_mirror_active = false;
+#endif
 
 void register_log_exception_handler();
 
@@ -43,6 +46,9 @@ void flush() {
 
 ExitCode init(const Root &root_paths, bool use_stdout) {
     sinks.clear();
+#ifdef ANDROID
+    public_mirror_active = false;
+#endif
     if(use_stdout)
 #ifdef ANDROID
         sinks.push_back(std::make_shared<spdlog::sinks::android_sink_mt>());
@@ -52,6 +58,21 @@ ExitCode init(const Root &root_paths, bool use_stdout) {
 
     if (add_sink(root_paths.get_log_path() / LOG_FILE_NAME) != Success)
         return InitConfigFailed;
+
+#ifdef ANDROID
+    // Also mirror logs to a public folder so they can be inspected without adb/root.
+    const fs::path public_log_dir = "/storage/emulated/0/Download";
+    const fs::path public_log_path = public_log_dir / LOG_FILE_NAME;
+    boost::system::error_code ec;
+    if (fs::is_directory(public_log_dir, ec)) {
+        if (add_sink(public_log_path) == Success) {
+            public_mirror_active = true;
+            LOG_INFO("Mirroring logs to {}", public_log_path.generic_string());
+        } else {
+            LOG_WARN("Failed to open public log mirror {}", public_log_path.generic_string());
+        }
+    }
+#endif
 
     spdlog::set_error_handler([](const std::string &msg) {
         std::cerr << "spdlog error: " << msg << std::endl;
@@ -88,6 +109,11 @@ ExitCode init(const Root &root_paths, bool use_stdout) {
 }
 
 void set_level(spdlog::level::level_enum log_level) {
+#ifdef ANDROID
+    // Keep at least info-level messages while the public log mirror is active.
+    if (public_mirror_active && log_level > spdlog::level::info)
+        log_level = spdlog::level::info;
+#endif
     spdlog::set_level(log_level);
 }
 

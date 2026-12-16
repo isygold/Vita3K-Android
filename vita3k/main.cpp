@@ -54,6 +54,9 @@
 
 #ifdef ANDROID
 #include <jni.h>
+#include <atomic>
+#include <cpu/functions.h>
+#include <kernel/thread/thread_state.h>
 #include <thread>
 #include <unistd.h>
 #include <xxh3.h>
@@ -63,6 +66,94 @@
 #include <chrono>
 #include <cstdlib>
 #include <thread>
+
+#ifdef ANDROID
+namespace {
+struct LoadingWatchdog {
+    EmuEnvState &emuenv;
+    std::atomic<bool> active{ false };
+    std::atomic<int> stage{ 0 };
+    std::thread worker;
+
+    explicit LoadingWatchdog(EmuEnvState &state)
+        : emuenv(state) {}
+
+    static const char *status_name(ThreadStatus status) {
+        switch (status) {
+        case ThreadStatus::run:
+            return "run";
+        case ThreadStatus::dormant:
+            return "dormant";
+        case ThreadStatus::suspend:
+            return "suspend";
+        case ThreadStatus::wait:
+            return "wait";
+        }
+        return "unknown";
+    }
+
+    void start() {
+        active.store(true);
+        worker = std::thread([this]() {
+            const auto start_time = std::chrono::steady_clock::now();
+            auto next_dump = start_time + std::chrono::seconds(15);
+            while (active.load()) {
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+                if (!active.load())
+                    break;
+                const auto now = std::chrono::steady_clock::now();
+                if (now < next_dump)
+                    continue;
+                next_dump = now + std::chrono::seconds(15);
+                const auto elapsed_s = std::chrono::duration_cast<std::chrono::seconds>(now - start_time).count();
+                const char *stage_name = "unknown";
+                switch (stage.load()) {
+                case 1:
+                    stage_name = "loading modules";
+                    break;
+                case 2:
+                    stage_name = "precompiling shaders";
+                    break;
+                case 3:
+                    stage_name = "starting app";
+                    break;
+                case 4:
+                    stage_name = "waiting for first guest frame";
+                    break;
+                default:
+                    break;
+                }
+                LOG_WARN("Loading watchdog: stuck in stage '{}' after {} s", stage_name, elapsed_s);
+                const std::lock_guard<std::mutex> lock(emuenv.kernel.mutex);
+                LOG_WARN("  guest threads: {}", emuenv.kernel.threads.size());
+                for (const auto &entry : emuenv.kernel.threads) {
+                    const auto &thread = entry.second;
+                    uint32_t pc = 0;
+                    uint32_t sp = 0;
+                    if (thread->cpu) {
+                        pc = read_pc(*thread->cpu);
+                        sp = read_sp(*thread->cpu);
+                    }
+                    LOG_WARN("  thread 0x{:08x} '{}' status={} entry=0x{:08x} pc=0x{:08x} sp=0x{:08x}",
+                        static_cast<uint32_t>(entry.first), thread->name, status_name(thread->status),
+                        static_cast<uint32_t>(thread->entry_point), pc, sp);
+                }
+            }
+        });
+    }
+
+    void stop() {
+        active.store(false);
+        if (worker.joinable())
+            worker.join();
+    }
+
+    ~LoadingWatchdog() {
+        stop();
+    }
+};
+} // namespace
+#endif
 
 #ifdef ANDROID
 
@@ -477,6 +568,12 @@ int main(int argc, char *argv[]) {
     gui::init_app_background(gui, emuenv, emuenv.io.app_path);
     gui::update_last_time_app_used(gui, emuenv, emuenv.io.app_path);
 
+#ifdef ANDROID
+    LoadingWatchdog loading_watchdog(emuenv);
+    loading_watchdog.stage = 1;
+    loading_watchdog.start();
+#endif
+
     if (!app::late_init(emuenv)) {
         app::error_dialog("Failed to initialize Vita3K", emuenv.window.get());
         return 1;
@@ -500,6 +597,9 @@ int main(int argc, char *argv[]) {
         if (err != Success)
             return err;
     }
+#ifdef ANDROID
+    loading_watchdog.stage = 2;
+#endif
     gui.vita_area.information_bar = false;
 
     // Pre-Compile Shaders
@@ -519,15 +619,23 @@ int main(int argc, char *argv[]) {
         }
     }
     {
+#ifdef ANDROID
+        loading_watchdog.stage = 3;
+#endif
         const auto err = run_app(emuenv, main_module_id);
         if (err != Success)
             return err;
     }
+#ifdef ANDROID
+    loading_watchdog.stage = 4;
+#endif
     SDL_SetWindowTitle(emuenv.window.get(), fmt::format("{} | {} ({}) | Please wait, loading...", window_title, emuenv.current_app_title, emuenv.io.title_id).c_str());
 
     if (emuenv.cfg.enable_gamepad_overlay)
         gui::set_controller_overlay_state(gui::get_overlay_display_mask(emuenv.cfg));
 
+    LOG_INFO("Waiting for first guest frame");
+    const auto loading_started = std::chrono::steady_clock::now();
     while (handle_events(emuenv, gui) && (emuenv.frame_count == 0) && !emuenv.load_exec) {
 #ifdef TRACY_ENABLE
         ZoneScopedN("Game loading"); // Tracy - Track game loading loop scope
@@ -552,6 +660,14 @@ int main(int argc, char *argv[]) {
         FrameMark; // Tracy - Frame end mark for game loading loop
 #endif
     }
+    const auto loading_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - loading_started).count();
+    if (emuenv.frame_count != 0)
+        LOG_INFO("First guest frame presented after {} ms", loading_ms);
+    else
+        LOG_INFO("Loading loop ended after {} ms without a guest frame", loading_ms);
+#ifdef ANDROID
+    loading_watchdog.stop();
+#endif
 
     while (handle_events(emuenv, gui) && !emuenv.load_exec) {
 #ifdef TRACY_ENABLE
