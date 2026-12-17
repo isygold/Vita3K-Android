@@ -590,7 +590,7 @@ Local builds require NDK `26.3.11579264`, CMake 3.22.1+, and the vcpkg Boost/Ope
 
 ## 13. Unit 13 (`PCSF00034`) load failure fix (2026-12-16)
 
-**Status:** fix committed, CI-built, and copied to the device; on-device launch verification pending.
+**Status:** preload fallback (`1de0b638`) landed; follow-up root causes (stale `NID_MODULE_START` export and Vitamin-hooked file-I/O imports) are fixed in cleaner 1.2.0 / app 1.3.0 and the repaired eboot is installed on the device. Launch verification pending.
 
 ### 13.1 Symptom and investigation
 
@@ -645,6 +645,105 @@ Commit [`1de0b638`](https://github.com/isygold/Vita3K-Android/commit/1de0b638) �
 ### 13.5 Verification
 
 Offline verification confirms the code change and the APK artifact/hash above. Device launch of Unit 13 with build `1de0b638` is the pending confirmation step; update this section with the owner's result once the device test is reported.
+
+### 13.6 Diagnostic instrumentation (`195a6a6a`) and log evidence
+
+The first clean output (only `module_start` patched; eboot SHA-256 `f83493b41cd4e20318624b84de99f45c11b0f99bbc68a98d2b827b91e90e8448`) still failed after the preload fix. Build `195a6a6a` — *Mirror Android logs to Download and add loading watchdog* — mirrors logs to `/storage/emulated/0/Download/vita3k.log` and emits a 15-second watchdog dump (loading stage and guest threads with entry/pc/sp) while loading is stuck.
+
+- CI run: [`49902410949`](https://github.com/isygold/Vita3K-Android/actions/runs/49902410949) — **success**
+- Artifact: `vita3k-195a6a6a-reldebug.apk`
+- Device copy: `/storage/emulated/0/Download/vita3k-195a6a6a-reldebug.apk`
+- Size: `31775136` bytes
+- SHA-256: `1802d4fdd69534c2120532ba0cf9cad03003ba0c649b76bc5531bad9eb60122b`
+
+The captured log (`Dec 16 22:51`–`22:53`, local time) showed:
+
+```
+[22:51:20.789] |I| [load_module]: Loading module "app0:sce_module/steroid.suprx"
+[22:51:20.789] |E| [load_module]: Failed to read module file app0:sce_module/steroid.suprx
+...
+[22:51:25.940] |I| [export_sceClibPrintf]: sceFiosInitialize: Unsupported paramsSize (88, most recent is 116).
+[22:51:26.005] |W| [operator()]: Unimplemented sceKernelChangeThreadVfpException import called.
+[22:51:26.123] |E| [MemoryRead]: Invalid read of uint32_t at address: 0x0
+PC: 0x00000000,   SP: 0x801224c0,   LR: 0x810d98a3
+r0 : 0x8211d378   r6 : 0x00000000
+r1 : 0x0deadbee   r7 : 0x8211d2ac
+...
+[22:51:49.427] |W| [operator()]:   thread 0x00000006 'PCSF00034' status=run entry=0x81fbfe41 pc=0x00000000 sp=0x801224c0
+```
+
+The watchdog thread entry `0x81fbfe41` is the stale `NID_MODULE_START` export value, not `0x81093681`: the loader therefore still entered the Vitamin stub even though `module_start` itself had been repointed. Offline analysis of the caller at LR `0x810d98a3` and the import stub slots found the crash chain `0x81d92d30` (`sceIoDopen`) -> Vitamin thunk `ldr ip, [0x8213ef14]` -> 0 -> `bx ip` -> PC 0.
+
+### 13.7 Second root cause: Vitamin I/O hooks and stale main export
+
+Vitamin does not only insert the `steroid.suprx` loader stub. For five `SceAppUtil`/`SceLibKernel` file-I/O imports it also:
+
+1. overwrites each imported function's original 16-byte stub slot with an ARM thunk (`movw`/`movt`/`ldr`/`bx` through a hook-table entry),
+2. redirects the import-table entry to a shared dead stub slot (`0x81d92c50`) so Vita3K's ELF loader does not overwrite the injected thunks,
+3. leaves `steroid.suprx` to fill the hook-table entries at runtime.
+
+Unit 13's eboot has 39 import tables and exactly these five hooked imports:
+
+| Library | Index | NID | Import | Old shared entry | Restored stub slot | Hook-table entry |
+| --- | ---: | --- | --- | --- | --- | --- |
+| SceAppUtil | 1 | `0x2db7be3b` | `sceAppUtilDrmOpen` | `0x81d92c50` | `0x81d90c20` | `0x8213ef08` |
+| SceAppUtil | 4 | `0x6a140498` | `sceAppUtilDrmClose` | `0x81d92c50` | `0x81d90c50` | `0x8213ef0c` |
+| SceLibKernel | 16 | `0x6c60ac61` | `sceIoOpen` | `0x81d92c50` | `0x81d92cb0` | `0x8213ef10` |
+| SceLibKernel | 24 | `0xa9283dd0` | `sceIoDopen` | `0x81d92c50` | `0x81d92d30` | `0x8213ef14` |
+| SceLibKernel | 26 | `0xbca5b623` | `sceIoGetstat` | `0x81d92c50` | `0x81d92d50` | `0x8213ef18` |
+
+`0x81d92c50` is also the legitimate original stub slot of SceLibKernel index 10 (`__sce_aeabi_idiv0`); it is shared by 6 import entries before the fix and only by `__sce_aeabi_idiv0` after it, so that entry is left untouched.
+
+Why both directions of the fix are required:
+
+- The game's compiled calls target the original stub-slot addresses (`0x81d90c20`, `0x81d90c50`, `0x81d92cb0`, `0x81d92d30`, `0x81d92d50`), so restoring only the import-table entries would leave the injected thunk bytes in place; restoring only the bytes would be overwritten when Vita3K resolves the redirected import entries.
+- The cleaner restores each import-table entry to its original contiguous 16-byte slot and writes the standard unresolved import stub (`0000e0e31eff2fe10000a0e100000000`; word 3 must be `0` because Vita3K's `load_func_imports` treats `stub[3]` as the variable-import reftable pointer) into that slot.
+- The cleaner also repoints both `module_info.module_start` and the main `NID_MODULE_START` export (`0x935cd196`) at the real entry; keeping the export stale makes Vita3K enter the Vitamin stub despite `module_start` being patched.
+
+### 13.8 Cleaner changes and verification
+
+Python CLI `/root/vitamin-cleaner/vitamin_cleaner.py` (**1.2.0**):
+
+- parses export records and reports `NID_MODULE_START` exports with their file offsets;
+- parses import tables with entry-table file offsets, detects `movw`/`movt`/`ldr`/`bx` hook thunks in executable segments, resolves each redirected import's original contiguous stub slot (refusing ambiguous layouts), and plans the five restorations above;
+- `patched_bytes()` now patches `module_start`, the main `NID_MODULE_START` export, hooked import-table entries, and hooked stub slots;
+- validates before writing that the patched eboot no longer detects the Vitamin stub, has no stale `NID_MODULE_START` export, and has zero residual hook plans; repeats those checks after reopening the output archive.
+
+Tests and verification:
+
+- `selftest_limbo.py` updated to the v1.2 output hash `cb987d6191886eb7e92dd54b65f5d0a476902f2d05f61261764ba4844cf0c29e`; passes on `/storage/emulated/0/Download/Limbo-clean.vpk`. Limbo has no hooked imports, so only its main export was newly repointed (`0x812d96cd` -> `0x8115393d`; output differs from Vitamin-shaped input in 6 bytes total).
+- New `selftest_hooks.py` builds a synthetic SELF with a redirected hooked import, ARM thunk, shared dead slot, and stale `NID_MODULE_START` export; it passes and verifies the entries, 16-byte stubs, export, and already-clean second run.
+- `README.md` updated for hook/export restoration and the v1.2 hash.
+
+Android app `/root/vitamin-cleaner-app` (**1.3.0**, `versionCode = 4`):
+
+- commit [`f7b8573`](https://github.com/isygold/vitamin-cleaner/commit/f7b85739282e6b9267bfd0496f32dc152553921b) — *Restore Vitamin-hooked import stubs and NID_MODULE_START export* — ports the same export/import/hook detection, patching, and post-patch validation to `VitaminCleaner.kt`; adds a hooked-import JVM regression test (14 JVM tests total).
+- Main CI run [`49947863244`](https://github.com/isygold/vitamin-cleaner/actions/runs/49947863244) — **success** (unit tests + APK).
+- Release tag `v1.3.0` CI run [`49948294023`](https://github.com/isygold/vitamin-cleaner/actions/runs/49948294023) — **success**; GitHub release [`v1.3.0`](https://github.com/isygold/vitamin-cleaner/releases/tag/v1.3.0) publishes the APK.
+- Device copy: `/storage/emulated/0/Download/vitamin-cleaner-1.3.0.apk`
+- Size: `24506470` bytes
+- SHA-256: `3cc3cc7e26a0dd5804aea1226f82ecd9f200dfd586ce0b11a918a01c82c18b55`
+
+### 13.9 Repaired Unit 13 artifacts
+
+Manual fixed eboot `/tmp/opencode/unit13-fixed2-eboot.bin`, produced by the v1.2 cleaner logic and matching the Python cleaner output byte-for-byte:
+
+- Size: `18088004` bytes
+- SHA-256: `762974a9cd430e03cdbe522d260e066333f86948ffaa2a8af78d240719ff07cc`
+- Original Vitamin eboot SHA-256: `398626ccec25f276be6122896440be28b7844777e091913acb587424a0cca75b`
+- Delta: 83 bytes in 22 ranges (5 restored stub slots, 5 import-entry redirects, `module_start` `0xfbfe40` -> `0x93681`, main `NID_MODULE_START` export `0x81fbfe41` -> `0x81093681`); post-patch hook plans = 0.
+- Installed at `/storage/emulated/0/Download/PS_VITA/ux0/app/PCSF00034/eboot.bin`; matches the fixed2 hash.
+
+Clean VPK rebuilt from the original split release `/storage/emulated/0/Download/MEGA Downloads/UN1T 13.zip` (installer VPK 305 files + `_ftp` 652 files, merged 957 entries including `steroid.suprx`):
+
+- Merged Vitamin input: 896,203,897 bytes, SHA-256 `07629fa2efb557109939c740754e9079a272bd94368eaaf47f6499113ba73edd`
+- Output `/storage/emulated/0/Download/Unit13-clean.vpk`: 896,688,548 bytes, SHA-256 `7ace403ddbc041fb8a547e8d5687fdb37dc92d8eeb47da257642f5cec7abaf32`
+- 956 files, no `steroid.suprx`; `unzip -t` reports no errors; eboot SHA-256 matches fixed2.
+- Compared with the previous clean VPK, only `eboot.bin` differs (956/956 file names identical, all other CRCs identical); the installed `PCSF00034` tree has all 956 files with matching sizes and the fixed2 eboot.
+
+### 13.10 Pending device verification
+
+The repaired eboot is installed and the diagnostic Vita3K build `195a6a6a` is installed. Launch Unit 13 and inspect `/storage/emulated/0/Download/vita3k.log`: expect the thread entry to be `0x81093681` instead of `0x81fbfe41` and no PC 0 crash from the Vitamin hook thunks. If startup still stalls, check the log for follow-up HLE issues already seen (`sceKernelChangeThreadVfpException` unimplemented and the `sceFiosInitialize` params-size warning) and update this section with the owner's result.
 
 ---
 
