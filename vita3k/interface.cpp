@@ -508,6 +508,10 @@ static ExitCode load_app_impl(SceUID &main_module_id, EmuEnvState &emuenv) {
     add_preload_module(0x01000000, SCE_SYSMODULE_INVALID, "libpvf", false);
     add_preload_module(0x02000000, SCE_SYSMODULE_PERF, "libperf", false); // if DEVELOPMENT_MODE dipsw is set
 
+    // Some apps ship libfios3.suprx and import SceFios3 from it, while firmware only provides libfios2 (SceFios2).
+    if (fs::exists(module_app_path / "libfios3.suprx"))
+        lib_load_list.emplace_back("app0:sce_module/libfios3.suprx");
+
     for (const auto &module_path : lib_load_list) {
         auto res = load_module(emuenv, module_path);
         if (res < 0)
