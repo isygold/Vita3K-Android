@@ -844,3 +844,19 @@ On 2026-12-15 the 17 commits below were replayed onto `72cee295` (`upstream/andr
 | `d6a98b8b` | `0064c9f0` | Mark 3c991f4f verified fixed on device |
 
 The corrected identity is `AGBOOLA ISRAEL OLUWAGBOGO <israelagboola53@gmail.com>`. The `android` branch now points at `a182235b` (the rewritten `36246270`); `perf/reldebug` carries the replayed performance commits plus the note commit that adds this appendix. CI run IDs, APK bytes, and the `vita3k-3c991f4f-reldebug.apk` artifact name are unchanged.
+
+## 2026-12-20 — J-STARS stale clean came from app 1.2.0, not 1.3.0
+
+The stale `J-STARS ... -clean.vpk` had a 3-byte-only patch (eboot SHA-256
+`aef296d2c0a4c2689be1f091b38863ca0501b90f46bb26e5adcb5983837178a1`): only
+`module_start` was rewritten, while the `NID_MODULE_START` export still pointed
+at `0x814f4945` and both `SceLibKernel` hook imports still redirected through
+the removed `steroid.suprx` table.
+
+The installed app at the time was byte-identical to `vitamin-cleaner-1.2.0.apk`
+(SHA-256 `03be5055ad7583c4ce6476aa7d0cbe06a6ac3a72c5d9955071315769325fab23`),
+not the 1.3.0 release. App 1.3.1 (`5bd9aef`) restores every export aimed at the
+loader stub and validates that no export or hook redirect survives before it
+writes the output. The corrected J-STARS patch remains the verified 37-byte
+change with eboot SHA-256
+`3b622b600c056b9c101c561e3e12589f9632246a2fba9dfba05bbb226fa474d1`.
