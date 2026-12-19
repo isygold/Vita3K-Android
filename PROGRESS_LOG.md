@@ -860,3 +860,14 @@ loader stub and validates that no export or hook redirect survives before it
 writes the output. The corrected J-STARS patch remains the verified 37-byte
 change with eboot SHA-256
 `3b622b600c056b9c101c561e3e12589f9632246a2fba9dfba05bbb226fa474d1`.
+
+App 1.3.1's exact `VitaminCleaner.kt` (commit `5bd9aef`, compiled against the
+JVM on device) cleaned the original J-STARS VPK end to end: 138 entries,
+`module_start` `0x4f4484` -> `0x25f559`, entry `0x8125fa19`, no stub, export
+`0x8125fa19`, zero hook redirects. Output eboot SHA-256
+`3b622b600c056b9c101c561e3e12589f9632246a2fba9dfba05bbb226fa474d1`; output
+VPK SHA-256 `f1790bede4986791d19e43479fadec4555295bba35e37a242b1f6115676970e6`.
+It replaced the stale `-clean.vpk` in Downloads; the APK
+`vitamin-cleaner-1.3.1.apk` (SHA-256
+`8af66a30606d46f426b9cedb929a4b37aac6381bf8affd1da5622bbccc70d527`) is ready
+for installation.
