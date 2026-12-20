@@ -871,3 +871,21 @@ It replaced the stale `-clean.vpk` in Downloads; the APK
 `vitamin-cleaner-1.3.1.apk` (SHA-256
 `8af66a30606d46f426b9cedb929a4b37aac6381bf8affd1da5622bbccc70d527`) is ready
 for installation.
+
+## 2026-12-20 — Unit13 verified on `23929c32` (FIOS fix)
+
+User confirmed Unit13 (`PCSF00034`) ran successfully on Vita3K v0.2.0
+`3637-23929c32-isygold/perf/reldebug`. The installed emulator APK matches the
+built artifact (`5e54869ae6e8f4e13a11a41c1113e653bcf0a2066007d1e43659c1e6b76a0636`).
+The installed Unit13 tree is byte-identical to `Unit13-clean.vpk` (956 files),
+so the clean VPK payload is verified too.
+
+`vita3k_lifecycle.log` records the Unit13 surface from `01:02:21.294` to
+`01:05:30.293` (+188.999 s). The captured `vita3k.log` showed Unit13 loading
+`app0:/run/s4/ngp/global_resources/*` and had no crash/`PC=0` signature; that
+detailed log was overwritten by a new emulator launch at `01:05:34` before
+archival. The successful run is user-confirmed, and the session evidence
+remains in `vita3k_lifecycle.log`.
+
+App 1.3.1 is also installed on the device; the installed APK matches
+`vitamin-cleaner-1.3.1.apk` (`8af66a30606d46f426b9cedb929a4b37aac6381bf8affd1da5622bbccc70d527`).
