@@ -889,3 +889,21 @@ remains in `vita3k_lifecycle.log`.
 
 App 1.3.1 is also installed on the device; the installed APK matches
 `vitamin-cleaner-1.3.1.apk` (`8af66a30606d46f426b9cedb929a4b37aac6381bf8affd1da5622bbccc70d527`).
+
+## 2026-12-21 — Vitamin Cleaner 1.4.1 updater verified; 1.4.2 adds legacy notice
+
+User confirmed the signed in-app update from 1.4.0 to 1.4.1 installed in place
+and that percentage progress appeared in both the notification and the in-app
+progress card. This closes the signed-updater verification.
+
+`v1.4.2` (`06d96c6`, versionCode 8) is a wording-only release: the README and
+app intro now state that NoNpDrm/FAGDec are preferred, that `.vpk` is only an
+archive container, and that the cleaner repairs existing Vitamin dumps only
+and cannot fix corruption introduced during dumping. CI runs `50713546262`
+(main) and `50713927961` (tag) passed.
+
+- Release: https://github.com/isygold/vitamin-cleaner/releases/tag/v1.4.2
+- APK: `vitamin-cleaner-1.4.2.apk`, 18,427,285 bytes
+- SHA-256: `76630ed7aad49d2decb64c1a5d36b7159c3fc15ff9b0843d93fa2cb8201c0fa2`
+- Signer certificate SHA-256: `FE:BF:85:02:F5:98:0C:82:1E:FF:EF:3C:99:5A:E0:B9:D3:29:D2:3A:6F:97:70:5C:81:D1:89:95:96:78:DD:78` (matches 1.4.0/1.4.1)
+- Device copy: `/storage/emulated/0/Download/vitamin-cleaner-1.4.2.apk`
