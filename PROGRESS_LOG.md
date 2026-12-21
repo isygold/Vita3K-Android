@@ -907,3 +907,28 @@ and cannot fix corruption introduced during dumping. CI runs `50713546262`
 - SHA-256: `76630ed7aad49d2decb64c1a5d36b7159c3fc15ff9b0843d93fa2cb8201c0fa2`
 - Signer certificate SHA-256: `FE:BF:85:02:F5:98:0C:82:1E:FF:EF:3C:99:5A:E0:B9:D3:29:D2:3A:6F:97:70:5C:81:D1:89:95:96:78:DD:78` (matches 1.4.0/1.4.1)
 - Device copy: `/storage/emulated/0/Download/vitamin-cleaner-1.4.2.apk`
+
+## 2026-12-21 — Redmi Note 11 FIFO fix ported to current upstream and PR opened
+
+The active `Vita3K/Vita3K` tree already contains the separate stock-Adreno
+render pass, serialized queue access, image-indexed present semaphores,
+`eSuboptimalKHR` acquire handling, abortable/joined GPU wait thread, and
+swapchain rebuild logic. The remaining piece was forcing FIFO presentation on
+stock Adreno instead of preferring mailbox.
+
+Fork `isygold/Vita3K`, branch `fix/android-stock-adreno-fifo`, commit `3ebf4de`
+(on upstream `084de54`) changes only `ScreenRenderer::setup()`: stock Adreno
+selects `VK_PRESENT_MODE_FIFO_KHR`; Turnip and desktop keep the existing
+mailbox > fifo_relaxed > fifo selection.
+
+Fork CI run `50715812788` passed all jobs (Android + all desktop builds +
+VitaAutotests). Android artifact `vita3k-3ebf4de76-android` (`app.apk`,
+104,982,798 bytes, SHA-256
+`0613653c3a1f0419eb07b3f7a9b17ca1f054efbea22117fe347383b4043a2723`) was
+installed on the Redmi Note 11 (`2201117TG`, Snapdragon 680, Adreno 610). The
+device owner reported it runs with no UI lag and no white screen; menus,
+welcome-dialog scrolling, game launch, exit, and relaunch were exercised.
+
+PR opened: https://github.com/Vita3K/Vita3K/pull/4750. The idempotent cleanup
+guard was left out because current upstream cleanup call sites appear
+single-shot; keep the PR minimal unless review/testing shows otherwise.

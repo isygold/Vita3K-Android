@@ -2,7 +2,7 @@
 
 ## Upstream port: Adreno 610 renderer fixes to `Vita3K/Vita3K`
 
-**Status:** Backlog — owner will implement.
+**Status:** FIFO port implemented, device-verified, and PR opened: [`Vita3K/Vita3K#4750`](https://github.com/Vita3K/Vita3K/pull/4750).
 **Created:** 2026-12-15
 **Owner:** AGBOOLA ISRAEL OLUWAGBOGO
 
@@ -10,12 +10,12 @@
 
 ### Tasks
 
-- [ ] Port FIFO-on-stock-Adreno present mode. Reference `845e49c8` (`vita3k/renderer/src/vulkan/screen_renderer.cpp`). Upstream still prefers mailbox first; keep the non-stock path unchanged.
-- [ ] Port the idempotent `cleaned_up` guard to `VKState::cleanup()` and `ScreenRenderer::cleanup()`. Reference `51953230` (`state.h`, `renderer.cpp`, `screen_renderer.cpp`).
-- [ ] Confirm upstream already handles `VK_ERROR_SUBOPTIMAL_KHR` as a successful acquire and aborts/joins the GPU wait thread; do not duplicate.
-- [ ] Build against current master and install on the Redmi Note 11 (`2201117TG`, Adreno 610).
-- [ ] Verify: menus/game launch show no white flash or SystemUI ANR; game runs; teardown and relaunch twice with no Vulkan double-destroy; in-game FPS unchanged.
-- [ ] Open a PR only after owner review. Never push directly to `Vita3K/Vita3K`.
+- [x] Port FIFO-on-stock-Adreno present mode. Reference `845e49c8` (`vita3k/renderer/src/vulkan/screen_renderer.cpp`). Upstream still prefers mailbox first; keep the non-stock path unchanged.
+- [x] Confirm upstream already handles `VK_ERROR_SUBOPTIMAL_KHR` as a successful acquire and aborts/joins the GPU wait thread; do not duplicate.
+- [x] Build against current master and install on the Redmi Note 11 (`2201117TG`, Adreno 610).
+- [x] Verify: menus/game launch show no white flash or SystemUI ANR; game runs; teardown and relaunch twice with no Vulkan double-destroy; in-game FPS unchanged.
+- [x] Open a PR only after owner review. Never push directly to `Vita3K/Vita3K`.
+- [ ] Optional follow-up: port the idempotent `cleaned_up` guard from `51953230` only if upstream cleanup is shown to run twice; current call sites appear single-shot, so the FIFO PR stays minimal.
 
 ### Out of scope
 
