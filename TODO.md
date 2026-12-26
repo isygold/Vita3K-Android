@@ -2,7 +2,7 @@
 
 ## Upstream port: Adreno 610 renderer fixes to `Vita3K/Vita3K`
 
-**Status:** FIFO port implemented, device-verified, and PR opened: [`Vita3K/Vita3K#4750`](https://github.com/Vita3K/Vita3K/pull/4750).
+**Status:** FIFO port merged upstream: [`Vita3K/Vita3K#4750`](https://github.com/Vita3K/Vita3K/pull/4750) merged 2026-12-25 as `d6cb4d7c92`.
 **Created:** 2026-12-15
 **Owner:** AGBOOLA ISRAEL OLUWAGBOGO
 
@@ -15,6 +15,7 @@
 - [x] Build against current master and install on the Redmi Note 11 (`2201117TG`, Adreno 610).
 - [x] Verify: menus/game launch show no white flash or SystemUI ANR; game runs; teardown and relaunch twice with no Vulkan double-destroy; in-game FPS unchanged.
 - [x] Open a PR only after owner review. Never push directly to `Vita3K/Vita3K`.
+- [x] PR [`Vita3K/Vita3K#4750`](https://github.com/Vita3K/Vita3K/pull/4750) approved by `EXtremeExploit`, merged by `nishinji` on 2026-12-25 (`d6cb4d7c92`); all upstream CI passed.
 - [ ] Optional follow-up: port the idempotent `cleaned_up` guard from `51953230` only if upstream cleanup is shown to run twice; current call sites appear single-shot, so the FIFO PR stays minimal.
 
 ### Out of scope

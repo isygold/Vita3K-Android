@@ -932,3 +932,15 @@ welcome-dialog scrolling, game launch, exit, and relaunch were exercised.
 PR opened: https://github.com/Vita3K/Vita3K/pull/4750. The idempotent cleanup
 guard was left out because current upstream cleanup call sites appear
 single-shot; keep the PR minimal unless review/testing shows otherwise.
+
+## 2026-12-26 — FIFO fix merged into upstream Vita3K
+
+`Vita3K/Vita3K#4750` was approved by `EXtremeExploit` (`lgtm`) on 2026-12-24,
+passed all upstream checks (Android, all desktop builds, Format Check, CodeQL,
+VitaAutotests), and was merged by `nishinji` on 2026-12-25 at 10:12:10 UTC as
+commit `d6cb4d7c929fd2f2c40328afbf19fe22921f391e`.
+
+The merged change is one file, 22 insertions / 15 deletions:
+`vita3k/renderer/src/vulkan/screen_renderer.cpp` uses
+`VK_PRESENT_MODE_FIFO_KHR` when `state.is_adreno_stock` is true and preserves
+the existing present-mode selection for Turnip and desktop.
